@@ -368,3 +368,17 @@ success, one-based first-success step (`null` on failure), return, length, and
 final termination flags. PointMaze uses the CrossMaze default random
 start/goal reset; AntMaze uses its registered fixed pair unless an explicit
 supported eval mode is configured.
+
+单独的 baseline 固定起终点评测可以通过 `evaluation.env_config.reset_options` 覆盖注册默认值，不修改 CrossMaze 的全局默认端点。
+该配置仅支持注册地图的 `fix-start-goal` 模式，不支持 seed-map，格子坐标为 0-based。
+`reset_cell` 和 `goal_cell` 必须同时提供，实际执行的起终点仍写入每个 episode 的 `start_goal` 记录。
+例如，将 AntMaze UMaze 测评方向对齐原始 Minari 数据：
+
+```yaml
+evaluation:
+  env_config:
+    eval_start_goal_mode: fix-start-goal
+    reset_options:
+      reset_cell: [3, 1]
+      goal_cell: [1, 1]
+```

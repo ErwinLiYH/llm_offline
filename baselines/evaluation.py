@@ -193,6 +193,14 @@ def _evaluate_variant_batched(
     env_config["map_sensing_boundary_risk_threshold"] = observation_config[
         "map_sensing_boundary_risk_threshold"
     ]
+    fixed_reset_options = env_config.get("reset_options")
+    if fixed_reset_options is not None and (
+        seed_map_target is not None
+        or resolve_eval_position_mode(env_family, env_config) != "fix-start-goal"
+    ):
+        raise ValueError(
+            "evaluation.env_config.reset_options requires a registered fix-start-goal environment"
+        )
     seed_map_position_config = None
     if seed_map_target is not None:
         maze_map = generate_seed_map(
@@ -223,7 +231,14 @@ def _evaluate_variant_batched(
                     seed_map_target=seed_map_target,
                 )
                 episode_seed = base_seed + episode_index
-                reset_options = None
+                reset_options = (
+                    {
+                        key: np.asarray(cell, dtype=np.int64)
+                        for key, cell in fixed_reset_options.items()
+                    }
+                    if fixed_reset_options is not None
+                    else None
+                )
                 if seed_map_target is not None:
                     eval_position = select_seed_map_eval_position(
                         env_family,

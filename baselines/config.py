@@ -760,6 +760,25 @@ def _normalize_evaluation(value) -> dict:
             "Configure reward_type at the baseline top level, not "
             "evaluation.env_config.env_kwargs"
         )
+    reset_options = env_config.get("reset_options")
+    if reset_options is not None:
+        reset_options = _mapping(reset_options, "evaluation.env_config.reset_options")
+        if set(reset_options) != {"reset_cell", "goal_cell"}:
+            raise ValueError(
+                "evaluation.env_config.reset_options requires exactly reset_cell and goal_cell"
+            )
+        for key, cell in reset_options.items():
+            if (
+                not isinstance(cell, (list, tuple))
+                or len(cell) != 2
+                or any(type(value) is not int or value < 0 for value in cell)
+            ):
+                raise ValueError(
+                    f"evaluation.env_config.reset_options.{key} must be two nonnegative integers"
+                )
+        env_config["reset_options"] = {
+            key: list(cell) for key, cell in reset_options.items()
+        }
     sensing_keys = {
         "wall_sensing_version",
         "map_sensing_boundary_risk_threshold",
