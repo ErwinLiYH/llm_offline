@@ -25,11 +25,16 @@ runtime package versions are recorded in every run.
 
 ## Environment
 
-Create or update the d3rlpy environment for BC/IQL/TD3+BC/ReBRAC:
+BC/IQL/TD3+BC/ReBRAC 使用 Conda 管理 Python，使用 pip 安装 `environment.yaml` 中固定的依赖。
+先确保 `conda` 已加入 PATH，再创建或更新独立环境 `llm_offline_baselines`。
 
 ```bash
 bash baselines/setup_env.sh
 ```
+
+后续命令使用 `conda run --no-capture-output` 实时输出日志，不需要预先激活环境。
+`environment.yaml` 固定 `torch==2.10.0`，没有指定 CUDA Toolkit 版本，不要求与 `nvidia-smi` 的 CUDA Version 数字相同。
+先在目标机器运行 `nvidia-smi`，对已固定的 GPU 依赖核对官方驱动兼容性并执行实际 GPU 运算检查，不预设目标驱动版本，也不额外添加未指定的版本约束。
 
 d3rlpy declares `gymnasium==1.0.0`, while this repository uses Gymnasium 1.2.3,
 Gymnasium Robotics 1.4.2, and Minari 0.5.3. The setup script installs the tested
@@ -54,16 +59,16 @@ Configs use the same layered merge utility as the LLM entry points. Later files
 override earlier files.
 
 ```bash
-micromamba run -n llm_offline_baselines python baseline_train.py \
+conda run --no-capture-output -n llm_offline_baselines python baseline_train.py \
   --config baselines/configs/base.pointmaze.yaml baselines/configs/mlp_bc.yaml
 
-micromamba run -n llm_offline_baselines python baseline_train.py \
+conda run --no-capture-output -n llm_offline_baselines python baseline_train.py \
   --config baselines/configs/base.pointmaze.yaml baselines/configs/td3_bc.yaml
 
-micromamba run -n llm_offline_baselines python baseline_train.py \
+conda run --no-capture-output -n llm_offline_baselines python baseline_train.py \
   --config baselines/configs/base.antmaze.yaml baselines/configs/iql.yaml
 
-micromamba run -n llm_offline_baselines python baseline_train.py \
+conda run --no-capture-output -n llm_offline_baselines python baseline_train.py \
   --config baselines/configs/base.antmaze.yaml baselines/configs/rebrac.yaml
 
 micromamba run -n llm_offline_gcrl python baseline_train.py \
@@ -208,7 +213,7 @@ BC 的算法标识仍为 `mlp_bc`，区分模型时应同时记录 `network.arch
 
 ```bash
 # PyTorch：算法配置也可以换成 td3_bc.yaml、iql.yaml 或 rebrac.yaml。
-micromamba run -n llm_offline_baselines python baseline_train.py \
+conda run --no-capture-output -n llm_offline_baselines python baseline_train.py \
   --config baselines/configs/base.pointmaze.yaml baselines/configs/mlp_bc.yaml baselines/configs/encoder.cnn.yaml
 
 # JAX CRL：CNN 和 Transformer 都可使用。
@@ -265,7 +270,7 @@ Transformer 也按 checkpoint 的布局校验输入，不承诺自动跨输入�
 `model_metadata.json` 记录网络配置和参数量；PyTorch 的计数范围是 policy，JAX 的计数范围是所有网络参数，比较前应核对 scope。
 
 ```bash
-micromamba run -n llm_offline_baselines python -m unittest baselines.tests.test_spatial_encoders
+conda run --no-capture-output -n llm_offline_baselines python -m unittest baselines.tests.test_spatial_encoders
 JAX_PLATFORMS=cpu micromamba run -n llm_offline_gcrl python -m unittest baselines.tests.test_gcrl_spatial
 ```
 
