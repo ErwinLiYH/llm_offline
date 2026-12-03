@@ -1,0 +1,2 @@
+# AntMaze prompt-comparison override.
+prompt_templete_index: ["dmap-obs-desc"]

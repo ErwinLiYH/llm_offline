@@ -1,0 +1,15 @@
+Move the ant torso to the target xy position while keeping the robot stable.
+
+Visual map (# = wall, . = open, C = current, G = goal, S = current and goal):
+{dmap}
+
+Observation semantics:
+  x, y        - 2D torso position in the maze (achieved_goal)
+  gx, gy      - 2D goal position (desired_goal)
+  z, quat     - torso height and quaternion orientation [w, x, y, z]
+  linear      - torso linear velocity [vx, vy, vz]
+  angular     - torso angular velocity [wx, wy, wz]
+  q, dq       - eight leg-joint angles and velocities in observation order
+
+Current observation:
+{obs_text}
