@@ -84,3 +84,9 @@ results_additional/
 
 # core dumps
 /core
+
+# 特殊文件
+/experiment_records/reproduction/antmaze-seedmap32-dmap-obs-desc-ep6.md
+/map_generator_version.local.txt
+/rebuttal1.md
+/rebuttal3.md
