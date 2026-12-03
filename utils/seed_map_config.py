@@ -99,6 +99,7 @@ def resolve_seed_map_generation_path(
     reward_type: str,
     repo_root: Path,
     spec: SeedMapSpec,
+    failure_kind: str | None = None,
 ) -> Path:
     name = seed_map_dataset_name(
         args.seed_map_start,
@@ -115,23 +116,21 @@ def resolve_seed_map_generation_path(
         size_tag = f"random-size{spec.min_size}-{spec.max_size}"
     else:
         size_tag = f"fixed-{spec.fixed_rows}x{spec.fixed_cols}"
-    namespace = f"{env_family}-seed-map-{spec.version}-{size_tag}-{reward_type}"
-    if configured_root is not None:
-        configured = Path(configured_root).expanduser()
-        if configured.name == name:
-            path = configured
-        elif configured.name == namespace:
-            path = configured / name
-        else:
-            path = configured / namespace / name
-    else:
-        path = (
-            repo_root
-            / "local_datasets"
-            / namespace
-            / name
-        )
-    return path.resolve()
+    base_namespace = f"{env_family}-seed-map-{spec.version}-{size_tag}-{reward_type}"
+    namespace = f"{base_namespace}-{failure_kind}" if failure_kind else base_namespace
+    if configured_root is None:
+        return (repo_root / "local_datasets" / namespace / name).resolve()
+
+    configured = Path(configured_root).expanduser()
+    if configured.name == name:
+        if not failure_kind or configured.parent.name == namespace:
+            return configured.resolve()
+        configured = configured.parent
+    if configured.name == base_namespace:
+        configured = configured.with_name(namespace)
+    if configured.name != namespace:
+        configured = configured / namespace
+    return (configured / name).resolve()
 
 
 def seed_map_section_enabled(config: dict, section_name: str) -> bool:

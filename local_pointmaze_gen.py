@@ -120,6 +120,10 @@ class PointMazeHoldStepDataCallback(PointMazeStepDataCallback):
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--variants", nargs="+")
+    parser.add_argument(
+        "--failure-kind", choices=("path_failure",),
+        help="Collect a separate corpus of path failures.",
+    )
     parser.add_argument("--num-workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--target-episodes", type=int)
     parser.add_argument("--overwrite", action="store_true")
@@ -133,7 +137,11 @@ def parse_args():
             "variant reward type; alternate rewards use a separate dataset path."
         ),
     )
-    parser.add_argument("--max-episode-steps", type=int, default=1000000)
+    parser.add_argument(
+        "--max-episode-steps", type=int, default=None,
+        help="Ordinary collection defaults to 1000000 steps. Required for failure collection.",
+    )
+    parser.add_argument("--max-episode-attempts", type=int, help="Per-map attempt budget for failure collection.")
     parser.add_argument(
         "--post-success-hold-steps",
         type=int,
@@ -151,7 +159,8 @@ def parse_args():
         action="store_true",
         help=(
             "Sample explicit start/goal cell pairs with the legacy data-generation "
-            "difficulty bias and save only successful episodes."
+            "difficulty bias. Ordinary collection saves successful episodes. "
+            "--failure-kind selects the requested outcome."
         ),
     )
     parser.add_argument(
@@ -194,7 +203,10 @@ def parse_args():
     )
     add_datagen_path_args(parser)
     add_seed_map_generation_args(parser)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.failure_kind is None and args.max_episode_steps is None:
+        args.max_episode_steps = 1000000
+    return args
 
 
 def _existing_episode_count(dataset_root: Path) -> int:
@@ -1194,6 +1206,12 @@ def main():
         raise ValueError("--hard-sample-top-n must be >= 0")
     if args.hard_sample_max_path_len < 0:
         raise ValueError("--hard-sample-max-path-len must be >= 0")
+    if getattr(args, "failure_kind", None):
+        from utils.failure_collection import generate_failures
+
+        generate_failures(args, "pointmaze")
+        return
+
     if getattr(args, "use_seed_map", False):
         if args.variants:
             print(

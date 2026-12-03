@@ -22,6 +22,7 @@ import torch
 
 from transformers import AutoTokenizer
 
+from data.episode_outcomes import _get_episode_field, _success_transition_mask
 from data.base_dataset import BaseOfflineDataset, DatasetBuildRequest, TensorSample, VariantEpisodeStats
 from data.seed_map_corpus import (
     SeedMapSelection,
@@ -632,60 +633,6 @@ def _read_hdf5_tree(node):
     if isinstance(node, h5py.Dataset):
         return node[()]
     return {name: _read_hdf5_tree(node[name]) for name in node.keys()}
-
-
-def _get_episode_field(episode, name: str, default=None):
-    if isinstance(episode, Mapping):
-        return episode.get(name, default)
-    return getattr(episode, name, default)
-
-
-def _get_mapping_value(value, key: str, default=None):
-    if isinstance(value, Mapping):
-        return value.get(key, default)
-    return getattr(value, key, default)
-
-
-def _success_values_from_infos(infos):
-    if infos is None:
-        return None
-    success = _get_mapping_value(infos, "success")
-    if success is not None:
-        return success
-    if isinstance(infos, (list, tuple)):
-        values = []
-        found = False
-        for item in infos:
-            item_success = _get_mapping_value(item, "success")
-            if item_success is not None:
-                found = True
-            values.append(bool(item_success) if item_success is not None else False)
-        if found:
-            return values
-    return None
-
-
-def _transition_mask_from_values(values, action_len: int) -> np.ndarray:
-    mask = np.zeros(action_len, dtype=bool)
-    if values is None or action_len < 1:
-        return mask
-    array = np.asarray(values)
-    if array.ndim == 0:
-        return np.full(action_len, bool(array), dtype=bool)
-    flat = array.reshape(-1)
-    if flat.shape[0] >= action_len + 1:
-        aligned = flat[1 : action_len + 1]
-    elif flat.shape[0] >= action_len:
-        aligned = flat[:action_len]
-    else:
-        aligned = flat
-    mask[: aligned.shape[0]] = aligned.astype(bool)
-    return mask
-
-
-def _success_transition_mask(episode, action_len: int) -> np.ndarray:
-    values = _success_values_from_infos(_get_episode_field(episode, "infos"))
-    return _transition_mask_from_values(values, action_len)
 
 
 def _slice_aligned_value(value, old_action_len: int, new_action_len: int):

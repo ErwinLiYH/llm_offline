@@ -15,6 +15,7 @@ from utils.datagen_paths import (
     resolve_temporary_dataset_root,
     temporary_dataset_merge_path,
 )
+from utils.failure_collection import _generation_datasets
 from utils.seed_map_config import (
     add_seed_map_generation_args,
     resolve_seed_map_generation_path,
@@ -22,6 +23,48 @@ from utils.seed_map_config import (
 
 
 class DataGenerationPathTest(unittest.TestCase):
+    def test_fixed_failure_names_follow_variant_reward_and_version(self):
+        variants = ["local-layoutV2-01", "local-layoutV2-02"]
+        args = SimpleNamespace(
+            use_seed_map=False, variants=variants, target_episodes=2, reward_type="dense",
+            failure_kind="path_failure", dataset_root=None,
+        )
+        names = [f"pointmaze-{key}-dense-path_failure-v0" for key in variants]
+        datasets = _generation_datasets(args, "pointmaze")
+        self.assertEqual([path.name for path in datasets], names)
+        self.assertTrue(all(path.parent.name == "local_datasets" for path in datasets))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for override in (root, root / names[0], root / "pointmaze-local-layoutV2-01-dense-v0"):
+                args.dataset_root = override
+                datasets = _generation_datasets(args, "pointmaze")
+                self.assertEqual(list(datasets), [root / name for name in names])
+                self.assertEqual([[record[0] for record in maps] for maps in datasets.values()],
+                                 [[key] for key in variants])
+            args.variants = ["local-layout-01"]
+            args.reward_type = None
+            args.failure_kind = "fall_failure"
+            args.dataset_root = root
+            self.assertEqual(list(_generation_datasets(args, "antmaze")), [root / "antmaze-local-layout-01-fall_failure-v0"])
+
+    def test_seed_map_failure_namespace_keeps_the_normal_range_leaf(self):
+        args = SimpleNamespace(
+            use_seed_map=True, seed_map_start=1, seed_map_end=3, seed_map_trajectories_per_seed=2,
+            seed_map_version="v1", seed_map_size_mode="fixed", seed_map_fixed_cols=9, seed_map_fixed_rows=7,
+            max_episode_steps=100, reward_type="dense", failure_kind="fall_failure", dataset_root=None,
+        )
+        base_name = "antmaze-seed-map-v1-fixed-7x9-dense"
+        tagged_name = f"{base_name}-fall_failure"
+        leaf = "1-3-2"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            expected = root / tagged_name / leaf
+            for override in (root, root / base_name, root / base_name / leaf, expected.parent, expected):
+                args.dataset_root = override
+                datasets = _generation_datasets(args, "antmaze")
+                self.assertEqual(list(datasets), [expected])
+                self.assertEqual([record[0] for record in datasets[expected]], ["seed-map-1", "seed-map-2"])
+
     def test_cli_exposes_final_and_temporary_roots_with_compatibility_aliases(self):
         parser = argparse.ArgumentParser()
         add_datagen_path_args(parser)

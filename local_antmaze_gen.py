@@ -128,6 +128,10 @@ class AntMazeStepDataCallback(StepDataCallback):
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--variants", nargs="+")
+    parser.add_argument(
+        "--failure-kind", choices=("path_failure", "fall_failure"),
+        help="Collect a separate corpus of complete failures of this type.",
+    )
     parser.add_argument("--num-workers", type=int, default=os.cpu_count() or 1)
     parser.add_argument("--target-episodes", type=int)
     parser.add_argument("--overwrite", action="store_true")
@@ -145,7 +149,7 @@ def parse_args():
         "--max-episode-steps",
         type=int,
         default=None,
-        help="Override each local variant's configured AntMaze horizon.",
+        help="Override each variant's horizon. Required for failure collection.",
     )
     parser.add_argument(
         "--policy-file",
@@ -201,6 +205,7 @@ def parse_args():
         type=int,
         default=None,
         help=(
+            "With --failure-kind, the attempt budget per map (default 100 times its quota). "
             "Maximum episode attempts per variant when --min-success-rate needs "
             "extra sampling. Defaults to target_episodes without a success-rate "
             "constraint, or target_episodes * 5 with one."
@@ -211,7 +216,8 @@ def parse_args():
         action="store_true",
         help=(
             "In --mode diverse, sample explicit start/goal cell pairs with a "
-            "difficulty-biased distribution and save only successful episodes."
+            "difficulty-biased distribution. Ordinary collection saves successful "
+            "episodes. --failure-kind selects the requested outcome."
         ),
     )
     parser.add_argument(
@@ -1731,6 +1737,12 @@ def main():
         raise ValueError("--hard-sample-top-n must be >= 0")
     if args.hard_sample_max_path_len < 0:
         raise ValueError("--hard-sample-max-path-len must be >= 0")
+
+    if getattr(args, "failure_kind", None):
+        from utils.failure_collection import generate_failures
+
+        generate_failures(args, "antmaze")
+        return
 
     if getattr(args, "use_seed_map", False):
         if args.variants:

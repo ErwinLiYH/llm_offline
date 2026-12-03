@@ -57,8 +57,14 @@ def reward_typed_dataset_path(
     if resolved == default:
         return path
 
+    return tagged_dataset_path(path, resolved)
+
+
+def tagged_dataset_path(dataset_path: str | Path, tag: str) -> Path:
+    """Insert a tag before the final dataset version, or append it to an unversioned name."""
+    path = Path(dataset_path)
     match = re.fullmatch(r"(.+)-v(\d+)", path.name)
     if match is None:
-        return path.with_name(f"{path.name}-{resolved}")
+        return path.with_name(f"{path.name}-{tag}")
     base_name, version = match.groups()
-    return path.with_name(f"{base_name}-{resolved}-v{version}")
+    return path.with_name(f"{base_name}-{tag}-v{version}")

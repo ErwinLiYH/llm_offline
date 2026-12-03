@@ -1,0 +1,312 @@
+"""Dedicated failure collection using the existing maze environments and controllers."""
+
+from __future__ import annotations
+
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import ExitStack
+import hashlib
+from itertools import repeat
+import multiprocessing
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+
+from crossmaze import get_env_facts
+from crossmaze.eval_position import _shortest_path_tree, build_hard_start_goal_pair_space
+from crossmaze.reward import reward_typed_dataset_path, tagged_dataset_path
+from crossmaze.seed_map import build_seed_map_env_paras, generate_seed_map, stable_seed_map_int
+from data.failure_corpus import (
+    CLASSIFIER_VERSION, DIMENSIONS, SCHEMA_VERSION, digest, episode_outcome, layout_hash, open_writer,
+)
+from utils.datagen_paths import resolve_final_dataset_path
+from utils.seed_map_config import resolve_seed_map_generation_path, validate_seed_map_generation_args
+
+
+def _generation_datasets(args, family):
+    """Use one directory per fixed variant, or one aggregate for a procedural seed range."""
+    repo_root = Path(__file__).resolve().parents[1]
+    if args.use_seed_map:
+        spec = validate_seed_map_generation_args(args)
+        reward_type = args.reward_type or "sparse"
+        path = resolve_seed_map_generation_path(
+            args, env_family=family, reward_type=reward_type, repo_root=repo_root,
+            spec=spec, failure_kind=args.failure_kind,
+        )
+        maps = []
+        for seed in range(args.seed_map_start, args.seed_map_end):
+            layout = generate_seed_map(seed, spec)
+            env = build_seed_map_env_paras(
+                family, maze_map=layout, reward_type=reward_type,
+                max_episode_steps=args.max_episode_steps,
+            )
+            maps.append((f"seed-map-{seed}", env, {"map_seed": seed, "seed_map_spec": spec.to_dict()}))
+        return {path: maps}
+
+    if not args.variants or args.target_episodes is None or args.target_episodes < 1:
+        raise ValueError("Fixed-map failure collection requires --variants and positive --target-episodes")
+    destinations = {}
+    leaf_names = set()
+    for key in dict.fromkeys(args.variants):
+        facts = get_env_facts(family, key)
+        env = dict(facts.get("collection_env_paras") or facts.get("env_paras") or facts.get("env_kwargs") or {})
+        env.setdefault("id", facts.get("env_id"))
+        env.setdefault("maze_map", facts["maze_map"])
+        env["reward_type"] = args.reward_type or facts["reward_type"]
+        registered = facts.get("dataset_path") or f"local_datasets/{family}-{key}-v0"
+        ordinary = reward_typed_dataset_path(
+            repo_root / registered, reward_type=env["reward_type"], default_reward_type=facts["reward_type"]
+        )
+        tagged = tagged_dataset_path(ordinary, args.failure_kind)
+        if tagged in destinations:
+            raise ValueError(f"Multiple variants resolve to {tagged.name}. Use separate --dataset-root values.")
+        destinations[tagged] = [(key, env, {"variant": key})]
+        leaf_names.update((ordinary.name, tagged.name))
+
+    configured = Path(args.dataset_root).expanduser() if args.dataset_root is not None else None
+    if configured is not None and configured.name in leaf_names:
+        # A command can select several variants and point at one of their exact paths.
+        configured = configured.parent
+    return {resolve_final_dataset_path(path, configured): maps for path, maps in destinations.items()}
+
+
+class _CollectionWaypointSolver:
+    def __init__(self, solver, free, use_q_iteration):
+        self.solver = solver
+        self.free = free
+        self.use_q_iteration = use_q_iteration
+
+    def generate_path(self, start, goal):
+        if start == goal:
+            return {}
+        if self.use_q_iteration and len(self.free) > 50:
+            parents, distances = _shortest_path_tree(goal, self.free)
+            if start not in distances:
+                raise ValueError(f"No route from {start} to {goal}")
+            # Upstream traces QIteration's greedy policy without a step limit.
+            # Beyond its 50 Bellman sweeps the start has no goal signal.
+            if distances[start] > 50:
+                waypoints = {}
+                cell = start
+                while cell != goal:
+                    waypoints[cell] = parents[cell]
+                    cell = parents[cell]
+                return waypoints
+        return self.solver.generate_path(start, goal)
+
+
+class _RolloutPolicy:
+    def __init__(self, family, env_params, settings):
+        params = {**env_params, "reset_target": False, "continuing_task": True}
+        self.settings = settings
+        self.family = family
+        if family == "antmaze":
+            import local_antmaze_gen as gen
+
+            params, combined = gen._collection_env_for_mode(params, settings["mode"], settings["diverse_cell_mode"])
+            self.env = gen._make_env(params, settings["max_episode_steps"])
+            model = gen._load_sac_policy(settings["policy_file"])
+            self.controller = gen.WaypointController(
+                self.env.unwrapped.maze,
+                model_callback=lambda obs, waypoint: model.predict(gen._wrap_maze_obs(obs, waypoint))[0],
+                maze_solver=settings["maze_solver"],
+            )
+        else:
+            import local_pointmaze_gen as gen
+
+            combined = []
+            self.env = gen._make_env(params, settings["max_episode_steps"])
+            self.controller = gen.WaypointController(self.env.unwrapped.maze, maze_solver="QIteration")
+        self.maze = self.env.unwrapped.maze
+        layout = params["maze_map"]
+        self.free = {(r, c) for r, row in enumerate(layout) for c, cell in enumerate(row) if cell != 1}
+        self.controller.maze_solver = _CollectionWaypointSolver(
+            self.controller.maze_solver, self.free, settings.get("maze_solver", "QIteration") == "QIteration"
+        )
+        self.pairs = []
+        if settings["hard_sample"]:
+            self.pairs, _ = build_hard_start_goal_pair_space(
+                layout, combined or sorted(self.free), settings["hard_sample_alpha"], settings["hard_sample_top_n"],
+                settings["hard_sample_max_path_len"] or None,
+            )
+            weights = np.array([p["sample_weight"] for p in self.pairs])
+            self.weights = weights / weights.sum()
+
+    def cell(self, position):
+        return tuple(int(v) for v in self.maze.cell_xy_to_rowcol(position))
+
+    def run(self, key, index, seed):
+        rng = np.random.default_rng(seed)
+        np.random.seed(seed)  # Official controllers use the global NumPy generator.
+        if self.family == "antmaze":
+            import torch
+
+            torch.manual_seed(seed)  # The original SAC policy samples actions.
+        options = None
+        if self.pairs:
+            pair = self.pairs[rng.choice(len(self.pairs), p=self.weights)]
+            options = {"reset_cell": np.array(pair["start_cell"]), "goal_cell": np.array(pair["goal_cell"])}
+        obs, info = self.env.reset(seed=seed, options=options)
+        start = self.cell(obs["achieved_goal"])
+        goal = self.cell(obs["desired_goal"])
+        _, distances = _shortest_path_tree(start, self.free)
+        reachable = sorted(distances.keys() - {goal})
+        self.controller.waypoint_targets = None
+        self.controller.global_target_xy = np.full(2, np.inf)
+        # The upstream controller refers to the previous waypoint on a same-cell reset.
+        self.controller.current_control_target_id = start
+        wrong_cell = None
+        states = {k: [np.array(v)] for k, v in obs.items()}
+        actions, rewards, terminations, truncations = [], [], [], []
+        success = [bool(info["success"])]
+        while True:
+            control_obs = obs
+            if self.settings["kind"] == "path_failure":
+                current = self.cell(obs["achieved_goal"])
+                if wrong_cell is None or current == wrong_cell:
+                    candidates = [c for c in reachable if c != current]
+                    if not candidates:
+                        raise ValueError(f"No reachable alternate waypoint for {key}, start={start}, goal={goal}")
+                    wrong_cell = candidates[rng.integers(len(candidates))]
+                control_obs = {**obs, "desired_goal": self.maze.cell_rowcol_to_xy(np.array(wrong_cell))}
+            action = self.controller.compute_action(control_obs)
+            noise = self.settings["action_noise"]
+            if noise:
+                action = action + np.random.randn(*action.shape) * noise
+            action = np.clip(action, -1, 1).astype(np.float32)
+            obs, reward, terminated, truncated, info = self.env.step(action)
+            for k, v in obs.items():
+                states[k].append(np.array(v))
+            actions.append(action)
+            rewards.append(reward)
+            terminations.append(terminated)
+            truncations.append(truncated)
+            success.append(bool(info["success"]))
+            if terminated or truncated:
+                break
+        episode = SimpleNamespace(
+            observations={key: np.stack(rows) for key, rows in states.items()},
+            infos={"success": np.array(success)},
+            actions=np.stack(actions),
+            rewards=np.array(rewards),
+            terminations=np.array(terminations),
+            truncations=np.array(truncations),
+        )
+        outcome, fall = episode_outcome(self.family, episode, horizon=self.settings["max_episode_steps"])
+        xy = episode.observations["achieved_goal"]
+        travel = np.linalg.norm(np.diff(xy, axis=0), axis=1) / self.maze.maze_size_scaling
+        attempt = {
+            "map_key": key, "attempt": index, "seed": seed, "outcome": outcome, "first_fall": fall,
+            "steps": len(actions), "start_cell": start, "goal_cell": goal, "shortest_path_cells": distances[goal],
+            "travel_cells": float(travel.sum()),
+            "travel_cells_to_fall": float(travel[:fall + 1].sum()) if fall is not None else None,
+        }
+        return attempt, episode if outcome == self.settings["kind"] else None
+
+
+# Each process keeps at most one simulator and SAC policy, reused across attempts.
+_worker_key = None
+_policy = None
+
+
+def _attempt(task, index):
+    global _worker_key, _policy
+    key, env, settings, config_hash = task
+    if _worker_key != (key, config_hash):
+        _close_worker()
+        _policy = _RolloutPolicy(settings["env_family"], env, settings)
+        _worker_key = key, config_hash
+    seed = stable_seed_map_int(
+        "failure", settings["env_family"], settings["kind"], settings["collection_seed"], key, index, bits=32
+    )
+    return _policy.run(key, index, seed)
+
+
+def _close_worker():
+    global _worker_key, _policy
+    if _policy is not None:
+        _policy.env.close()
+        _worker_key = _policy = None
+
+
+def _collect_maps(writer, specs, runtime, map_attempts, workers, budget):
+    config_hash = digest(writer.contract)
+    target = writer.contract["episodes_per_map"]
+    shortages = []
+    for key, env, _ in specs:
+        task = (key, env, runtime, config_hash)
+        while writer.saved[key] < target and writer.attempts[key] < budget:
+            first = writer.attempts[key]
+            batch = min(workers, target - writer.saved[key], budget - first)
+            attempts = range(first, first + batch)
+            for attempt, episode in map_attempts(_attempt, repeat(task, batch), attempts):
+                writer.commit(attempt, episode)
+        print(f"[failure collection] {key}: saved={writer.saved[key]}/{target}, attempts={writer.attempts[key]}", flush=True)
+        if writer.saved[key] < target:
+            shortages.append(f"{key}: missing {target - writer.saved[key]} {runtime['kind']} episodes in {writer.root}")
+    return shortages
+
+
+def generate_failures(args, family):
+    if args.max_episode_steps is None or args.max_episode_steps < 1:
+        raise ValueError("Failure collection requires explicit positive --max-episode-steps")
+    if args.max_episode_attempts is not None and args.max_episode_attempts < 1:
+        raise ValueError("--max-episode-attempts must be positive")
+    if args.failure_kind == "fall_failure" and family != "antmaze":
+        raise ValueError("fall_failure requires AntMaze")
+    datasets = _generation_datasets(args, family)
+    target = args.seed_map_trajectories_per_seed if args.use_seed_map else args.target_episodes
+    budget = args.max_episode_attempts or target * 100
+    settings = {
+        "env_family": family, "kind": args.failure_kind, "collection_seed": args.seed,
+        "max_episode_steps": args.max_episode_steps, "hard_sample": args.hard_sample,
+        "hard_sample_alpha": args.hard_sample_alpha, "hard_sample_top_n": args.hard_sample_top_n,
+        "hard_sample_max_path_len": args.hard_sample_max_path_len, "action_noise": 0.5,
+        "strategy": "wrong_waypoints_v1" if args.failure_kind == "path_failure" else "natural_controller_v1",
+    }
+    if family == "antmaze":
+        settings.update(
+            mode=args.mode,
+            diverse_cell_mode=args.diverse_cell_mode,
+            maze_solver=args.maze_solver,
+            action_noise=args.action_noise,
+            policy_sha256=hashlib.sha256(args.policy_file.read_bytes()).hexdigest(),
+        )
+    common_contract = {
+        "schema_version": SCHEMA_VERSION, "classifier_version": CLASSIFIER_VERSION, "source_kind": "failure",
+        "env_family": family, "kind": args.failure_kind, "dimensions": list(DIMENSIONS[family]),
+        "collection": settings, "episodes_per_map": target,
+    }
+    runtime = dict(settings)
+    if family == "antmaze":
+        runtime["policy_file"] = str(args.policy_file.expanduser().resolve())
+    workers = min(args.num_workers, target, budget)
+    shortages = []
+    with ExitStack() as stack:
+        if workers > 1:
+            pool = stack.enter_context(ProcessPoolExecutor(workers, mp_context=multiprocessing.get_context("spawn")))
+            map_attempts = pool.map
+        else:
+            map_attempts = map
+            stack.callback(_close_worker)
+        for root, specs in datasets.items():
+            maps = {
+                key: {**meta, "map_hash": layout_hash(env["maze_map"]), "reward_type": env["reward_type"], "env_id": env["id"]}
+                for key, env, meta in specs
+            }
+            print(f"[failure collection] corpus={root} kind={args.failure_kind} target/map={target} budget/map={budget}", flush=True)
+            with open_writer(root, {**common_contract, "maps": maps}, overwrite=args.overwrite) as writer:
+                if writer.complete:
+                    print(f"[failure collection] already complete: {root}")
+                    continue
+                missing = _collect_maps(writer, specs, runtime, map_attempts, workers, budget)
+                if missing:
+                    shortages.extend(missing)
+                else:
+                    writer.finish()
+    if shortages:
+        raise ValueError(
+            f"{', '.join(shortages)} after {budget} attempts/map. "
+            "Resume with a larger --max-episode-attempts."
+        )
+    return next(iter(datasets)) if len(datasets) == 1 else list(datasets)
