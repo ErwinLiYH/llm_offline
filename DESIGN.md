@@ -157,6 +157,8 @@ AntMaze 必须保持 Minari metadata 中的 v4 数据契约：`observation` 为 
 
 除 6 个 remote D4RL 数据集变种外，`ANTMAZE_VARIANTS` 当前还包含 `local-layout-01..12`、`test-layout-01..10` 和 official 地图组的 `ultra`。在数据访问层，local/test/ultra 变种使用 `varient_type: local`、`dataset_path: local_datasets/antmaze-<variant>-v0`，并保存 plain 0/1 地图；`eval_reset_cell` / `eval_goal_cell` 作为从 `crossmaze.eval_position` 派生的兼容字段暴露，不再作为 `crossmaze.variants` 的源数据，也不在地图中写入 `r/g` 标记。`ultra` 使用 Farama D4RL PR #220 中尚未正式合并的 AntMaze-Ultra 地图，并保持本地数据集路径语义而不是官方 Minari 数据集语义。训练时 `data/antmaze/dataset.py` 会从本地 Minari/HDF5 数据目录读取 episode；缺失数据时需要先运行 `local_antmaze_gen.py` 生成。训练配置可用 `local_dataset_root` 覆盖 local dataset 根目录，指向包含多个 local dataset 的父目录或单个 variant dataset 目录；未配置或为 `null` 时使用 `dataset_path` 默认值。
 
+当前正式测试地图分别为 PointMaze 的 `test-layoutV2-01..10` 和 AntMaze 的 `test-layout-01..10`，每类各 10 张。PointMaze 旧版 `test-layout-01..03` 保留用于兼容历史配置；`linshi-layout-*` 临时候选图不再注册。实际评测范围由配置中的 variant 列表决定，旧实验的地图子集不会自动扩展为全部 10 张。
+
 AntMaze local layout 的随机生成和静态拓扑评分是辅助工具，不是官方 D4RL normalized score。简要入口见下方 “Local/custom maze generation and topology scoring”，详细设计、指标公式和引用见 `docs/maze_generation_topology.md`。`score.py` 仍是 PointMaze-only；AntMaze 当前支持训练和普通 return/success-rate rollout eval。
 
 ---

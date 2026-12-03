@@ -37,9 +37,10 @@ workflow in a simpler engineering form suitable for AntMaze:
 - `data/antmaze/variants.py`: official and local/test AntMaze variant registry.
 - `local_antmaze_gen.py`: offline dataset generator for registered local AntMaze
   variants, using the official Farama AntMaze waypoint-controller stack.
-- `generated_antmaze_layouts_seed42.json` and
-  `generated_antmaze_layouts_seed42.py`: historical seed-42 generated layout
-  record.
+
+Generated JSON/Python exports (`generated_*`) are local candidate records, not
+required repository files. Selected layouts are embedded in `crossmaze/maps.py`;
+runtime and tests use those definitions without loading the exports.
 
 ## Layout Profiles
 
