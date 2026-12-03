@@ -36,6 +36,8 @@ micromamba run -n d4rl_datagen python local_pointmaze_gen.py \
 
 seed-map 在环境、尺寸和奖励所在的上层目录末尾加失败标签，下一层仍用 `<起始种子>-<结束种子>-<每图条数>`。上面的 PointMaze 示例输出为 `local_datasets/pointmaze-seed-map-v1-random-size9-15-sparse-path_failure/1-34-20/`。
 
+按已有 seed-map 语料的总轨迹数配比采集时，可以保留源目录名，并在清单的 `contract.matched_source` 记录来源、比例与目标总数。`contract.episodes_per_map` 可以是统一条数，也可以是逐图条数字典。例如，1,000 张图各有 25 条原始轨迹，配 15% 路径失败共 3,750 条，其中 750 张图各配 4 条，其余 250 张各配 3 条。
+
 同名目录通过 `manifest.json` 核对采集参数。要同时保留两个不同种子或时限产生的版本，分别指定两个 `--dataset-root`。要重建同一地图和失败类型的数据，可以显式使用 `--overwrite`。
 
 HDF5 中存完整回合。`manifest.json` 描述地图哈希、奖励、采集策略与版本，`index.jsonl` 按轨迹 ID 定位数据。`attempts.jsonl` 同时记录被接受和被丢弃的尝试。`shortest_path_cells` 是起终点最短路径的格边数，`travel_cells` 是实际 xy 路程除以格宽，`travel_cells_to_fall` 是走到首次倒地的实际路程。

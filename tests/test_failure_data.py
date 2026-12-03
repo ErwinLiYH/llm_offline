@@ -50,7 +50,7 @@ def make_corpus(root, family, kind, map_hashes, count=2, length=7, fall=None, en
     }
     with open_writer(root, contract) as writer:
         for key in map_hashes:
-            for i in range(count):
+            for i in range(writer.targets[key]):
                 ep = episode(family, length, fall=fall, marker=i)
                 writer.commit({"map_key": key, "attempt": i, "seed": i, "outcome": kind, "first_fall": fall}, ep)
         writer.finish()
@@ -204,6 +204,24 @@ class FailureDataTest(unittest.TestCase):
             make_corpus(a, "pointmaze", "path_failure", {key: h}, env_id="other-env")
             with self.assertRaisesRegex(ValueError, "environment mismatch"):
                 select([a, b])
+
+    def test_proportional_map_quotas_use_disjoint_episode_groups(self):
+        maps = {key: layout_hash(get_env_facts("pointmaze", key)["maze_map"]) for key in ("umaze", "open")}
+        targets = {"open": 2, "umaze": 3}
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            contract = make_corpus(root, "pointmaze", "path_failure", maps, count=targets)
+            manifest, records = read_corpus_index(root)
+            self.assertEqual(manifest["total_episodes"], 5)
+            self.assertEqual([(r["map_key"], r["episode_group"]) for r in records], [
+                ("open", "episode_0"), ("open", "episode_1"),
+                ("umaze", "episode_2"), ("umaze", "episode_3"), ("umaze", "episode_4"),
+            ])
+            with open_writer(root, contract) as writer:
+                self.assertTrue(writer.complete)
+            with self.assertRaisesRegex(ValueError, "cover exactly"):
+                with open_writer(root, {**contract, "episodes_per_map": {"open": 2}}):
+                    pass
 
     def test_same_name_checks_recipe_before_resuming_or_overwriting(self):
         map_hash = layout_hash(get_env_facts("pointmaze", "open")["maze_map"])

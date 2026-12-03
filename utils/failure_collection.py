@@ -231,9 +231,9 @@ def _close_worker():
 
 def _collect_maps(writer, specs, runtime, map_attempts, workers, budget):
     config_hash = digest(writer.contract)
-    target = writer.contract["episodes_per_map"]
     shortages = []
     for key, env, _ in specs:
+        target = writer.targets[key]
         task = (key, env, runtime, config_hash)
         while writer.saved[key] < target and writer.attempts[key] < budget:
             first = writer.attempts[key]

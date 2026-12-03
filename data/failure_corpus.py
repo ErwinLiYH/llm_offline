@@ -136,6 +136,18 @@ def _read_manifest(root):
     return manifest
 
 
+def _episode_targets(contract):
+    maps = contract["maps"]
+    targets = contract["episodes_per_map"]
+    if type(targets) is int:
+        targets = dict.fromkeys(maps, targets)
+    if not isinstance(targets, dict) or targets.keys() != maps.keys():
+        raise ValueError("Failure episode quotas must cover exactly the maps in the contract")
+    if any(type(count) is not int or count < 1 for count in targets.values()):
+        raise ValueError("Failure episode quotas must be positive integers")
+    return targets
+
+
 def read_corpus_index(root):
     # Verify the index now and each selected trajectory digest when loading its arrays.
     manifest = _read_manifest(root)
@@ -149,7 +161,7 @@ def read_corpus_index(root):
     if digest([contract, records]) != manifest["content_hash"]:
         raise ValueError(f"Failure corpus content hash mismatch at {root}")
     counts = Counter(r["map_key"] for r in records)
-    if counts != {key: contract["episodes_per_map"] for key in contract["maps"]}:
+    if counts != _episode_targets(contract):
         raise ValueError(f"Failure corpus quotas do not match index at {root}")
     for r in records:
         if r["kind"] != contract["kind"] or r["map_hash"] != contract["maps"][r["map_key"]]["map_hash"]:
@@ -165,9 +177,12 @@ class FailureWriter:
         self.attempts = Counter()
         self.saved = Counter()
         self.ids = set()
-        self.map_offsets = {
-            key: idx * contract["episodes_per_map"] for idx, key in enumerate(sorted(contract["maps"]))
-        }
+        self.targets = _episode_targets(contract)
+        self.map_offsets = {}
+        offset = 0
+        for key in sorted(self.targets):
+            self.map_offsets[key] = offset
+            offset += self.targets[key]
         path = root / "manifest.json"
         self.complete = False
         if path.exists():
@@ -224,7 +239,7 @@ class FailureWriter:
         key = attempt["map_key"]
         if self.complete or key not in self.map_offsets or attempt["attempt"] != self.attempts[key]:
             raise ValueError(f"Unexpected attempt for {key}: {attempt['attempt']}")
-        if self.saved[key] >= self.contract["episodes_per_map"]:
+        if self.saved[key] >= self.targets[key]:
             raise ValueError(f"Failure quota already reached for {key}")
         if episode is not None:
             family = self.contract["env_family"]
@@ -256,8 +271,8 @@ class FailureWriter:
         self._remember(attempt)
 
     def finish(self):
-        for key in self.contract["maps"]:
-            if self.saved[key] != self.contract["episodes_per_map"]:
+        for key, target in self.targets.items():
+            if self.saved[key] != target:
                 raise ValueError(f"Not enough {self.contract['kind']} episodes on {key}: {self.saved[key]}")
         self.records.sort(key=lambda r: (r["map_key"], r["attempt"]))
         write_atomic(self.root / "index.jsonl", b"".join(json_bytes(r) + b"\n" for r in self.records))
