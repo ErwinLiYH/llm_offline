@@ -1,0 +1,12 @@
+# Paths for the two local-layout-01 commands in docs/failure_data.md.
+failure_data_mix:
+  enabled: true
+  selection_seed: 64
+  path_failure:
+    dataset_paths: [local_datasets/antmaze-local-layout-01-path_failure-v0]
+    episodes_per_map: 20
+  fall_failure:
+    dataset_paths: [local_datasets/antmaze-local-layout-01-fall_failure-v0]
+    episodes_per_map: 10
+    pre_fall_steps: 200
+    post_fall_steps: 0  # End at the action that caused the first fall.

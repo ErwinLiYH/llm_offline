@@ -155,3 +155,4 @@ micromamba run -n llm_offline python score.py --config score.yaml
 
 More detailed design notes are available in [DESIGN.md](DESIGN.md), while
 procedural-map data generation is documented in [docs/seed_map.md](docs/seed_map.md).
+To collect and mix additional path failures or natural AntMaze falls, see [failure data collection and training](docs/failure_data.md).
