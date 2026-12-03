@@ -107,6 +107,7 @@ class DatasetBuildRequest:
 
     # File progress update cadence for expensive dataset construction.
     progress_interval_seconds: float = 5.0
+    failure_data_mix: dict[str, Any] | None = None
 
 
 class BaseOfflineDataset(ABC, Dataset):

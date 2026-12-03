@@ -110,6 +110,17 @@ class SeedMapTrainingEvalSelectionTest(unittest.TestCase):
 
 
 class ResumeCompatibilityTest(unittest.TestCase):
+    def test_resume_checks_added_removed_or_changed_failures(self):
+        plain = {"train_batches_per_epoch": 10}
+        mixed = {**plain, "failure_selection_hash": "original"}
+        changed = {**plain, "failure_selection_hash": "different"}
+        for saved, current in ((plain, mixed), (mixed, plain), (mixed, changed)):
+            with self.subTest(saved=saved, current=current):
+                with self.assertRaisesRegex(ValueError, "failure_selection_hash"):
+                    _validate_resume_compatibility(saved, current)
+        _validate_resume_compatibility(mixed, dict(mixed))
+        _validate_resume_compatibility(plain, dict(plain))
+
     def test_compatibility_reports_changed_train_critical_fields(self):
         saved = {
             "train_variants": ["umaze"],

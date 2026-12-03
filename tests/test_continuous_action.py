@@ -952,6 +952,7 @@ class MTPBinTest(unittest.TestCase):
             sampling_seed=0,
             family_data_config=None,
             local_dataset_root=None,
+            seed_map_selection=None,
             history_num=0,
             history_stride=1,
             wall_sensing_version="v3",

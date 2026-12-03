@@ -15,6 +15,7 @@ import math
 import sys
 import gc
 import subprocess
+from pathlib import Path
 
 import yaml
 import torch
@@ -27,6 +28,8 @@ with contextlib.redirect_stdout(io.StringIO()):
     from unsloth import FastLanguageModel
 
 from data.base_dataset import DatasetBuildRequest
+from data.failure_corpus import write_atomic
+from data.failure_mix import failure_report
 from data.registry import get_action_dim, get_dataset
 from data.seed_map_corpus import resolve_seed_map_selection
 from model.continuous_action import (
@@ -618,6 +621,7 @@ def build_dataset_request(
         balanced_train_episode_count=config.get("balanced_train_episode_count"),
         sampling_seed=config.get("sampling_seed", 0),
         family_data_config=_family_data_config(config),
+        failure_data_mix=config.get("failure_data_mix"),
         local_dataset_root=_local_dataset_root(config),
         seed_map_selection=(
             config.get("seed_map_train")
@@ -699,6 +703,20 @@ def _resolve_balanced_train_episode_count(
     return balanced_target
 
 
+def _record_failure_selection(config, maps, batch_count, dist_context):
+    if not maps:
+        return
+    report = failure_report(maps)
+    config["failure_selection_hash"] = report["selection_hash"]
+    if dist_context.is_main_process:
+        report["train_batches_per_epoch"] = batch_count
+        if config.get("experiment_id"):
+            root = Path("exp_configs") / str(config["experiment_id"])
+            root.mkdir(parents=True, exist_ok=True)
+            write_atomic(root / "failure_selection.json", json.dumps(report, indent=2).encode())
+        print(f"[train] Added failures: {report['counts']}; train batches/epoch={batch_count}")
+
+
 def _build_data_loaders_once(
     config: dict,
     tokenizer,
@@ -744,6 +762,8 @@ def _build_data_loaders_once(
     train_loader = None
     val_loader = None
 
+    failure_maps = {k: v for ds in train_datasets for k, v in getattr(ds, "failure_maps", {}).items()}
+
     if len(selected_variants) == 1:
         train_dataset = train_datasets[0] if include_train else None
         val_dataset = val_datasets[0] if include_val else None
@@ -785,6 +805,8 @@ def _build_data_loaders_once(
                 shuffle=False,
                 collate_fn=collate_fn,
             )
+        if failure_maps:
+            _record_failure_selection(config, failure_maps, len(train_loader), dist_context)
         return train_loader, val_loader
 
     combined_train = None
@@ -840,6 +862,8 @@ def _build_data_loaders_once(
         dist_context,
         f"[train] Joint train samples: {train_count}, Val samples: {val_count}",
     )
+    if failure_maps:
+        _record_failure_selection(config, failure_maps, len(train_loader), dist_context)
     return train_loader, val_loader
 
 
@@ -1019,6 +1043,10 @@ def _prepare_partition_plan(
     metadata = broadcast_object(metadata, dist_context)
     if metadata is None:
         raise RuntimeError("Failed to broadcast partition shard plan metadata.")
+    maps = {key: value for selection in metadata["selections"] for key, value in selection.get("failure_maps", {}).items()}
+    if maps:
+        count = sum(int(stat["target_batches"]) for stat in metadata["round_stats"])
+        _record_failure_selection(config, maps, count, dist_context)
     return full_plan, metadata
 
 
@@ -2662,6 +2690,8 @@ def _resume_compat_metadata(
         "optimizer_param_groups": _optimizer_param_group_signature(optimizer),
         "partition_stats": _partition_stats_signature(partition_stats),
     }
+    if config.get("failure_selection_hash"):
+        metadata["failure_selection_hash"] = config["failure_selection_hash"]
     if int(partition_count) > 1:
         metadata["partition_plan_hash"] = partition_plan_hash
         metadata["round_stats"] = _round_stats_signature(round_stats)
@@ -2670,7 +2700,8 @@ def _resume_compat_metadata(
 
 def _validate_resume_compatibility(saved: dict, current: dict) -> None:
     mismatches = []
-    for key, current_value in current.items():
+    for key in dict.fromkeys([*current, "failure_selection_hash"]):
+        current_value = current.get(key)
         saved_value = saved.get(key)
         if saved_value != current_value:
             mismatches.append((key, saved_value, current_value))
@@ -4322,6 +4353,7 @@ def train_with_selection(
 def main():
     args = parse_args()
     config = load_merged_config(args.config)
+    config.pop("failure_selection_hash", None)  # Always derive it from this run's actual inputs.
     if args.experiment_id is not None:
         experiment_id_override = str(args.experiment_id).strip()
         if not experiment_id_override:

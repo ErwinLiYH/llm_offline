@@ -11,7 +11,7 @@ import time
 import gc
 from collections.abc import Mapping
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from types import SimpleNamespace
 
 import h5py
@@ -22,6 +22,8 @@ import torch
 
 from transformers import AutoTokenizer
 
+from data.failure_mix import FailureCatalog, augment_selection, normalize_failure_mix
+from data.local_rewards import local_dataset_reward_type
 from data.episode_outcomes import _get_episode_field, _success_transition_mask
 from data.base_dataset import BaseOfflineDataset, DatasetBuildRequest, TensorSample, VariantEpisodeStats
 from data.seed_map_corpus import (
@@ -1227,6 +1229,8 @@ class PointMazeBuildConfig:
     episode_segments: tuple[dict, ...] | None = None
     episode_payloads: tuple[dict, ...] | None = None
     partition_plan_hash: str | None = None
+    failure_data_mix: dict | None = None
+    failure_selection_hash: str | None = None
 
 
 @dataclass
@@ -1273,6 +1277,49 @@ class PointMazeDataset(BaseOfflineDataset):
         )
 
     @classmethod
+    def _base_selection(cls, config):
+        if config.seed_map_selection is not None:
+            selection = build_seed_map_episode_selection(
+                config.seed_map_selection,
+                train_data_ratio=config.train_data_ratio,
+                episode_transform=lambda episode: cls._seed_map_episode_transform(
+                    episode,
+                    config.family_data_config,
+                    config.variant,
+                ),
+            )
+        else:
+            selection = select_variant_episode_indices(
+                variant=config.variant,
+                train_data_ratio=config.train_data_ratio,
+                episode_keep_num=config.episode_keep_num,
+                sampling_seed=config.sampling_seed,
+                balanced_train_target=config.balanced_train_episode_count,
+                episode_loader=cls._load_variant_episodes,
+                family_data_config=config.family_data_config,
+                local_dataset_root=config.local_dataset_root,
+            )
+        return selection
+
+    @classmethod
+    def _add_failure_mix(cls, config, selection, catalogs):
+        if not config.failure_data_mix:
+            return
+        key = json.dumps(config.failure_data_mix, sort_keys=True)
+        if key not in catalogs:
+            catalogs[key] = FailureCatalog(cls.ENV_FAMILY, config.failure_data_mix)
+        cls.augment_failure_selection(catalogs[key], selection, config.local_dataset_root)
+
+    @classmethod
+    def augment_failure_selection(cls, catalog, selection, local_dataset_root):
+        meta = cls.VARIANTS.get(selection["variant"])
+        reward = None
+        if meta is not None and cls._get_variant_type(meta) == "local":
+            root = resolve_local_dataset_path(meta["dataset_path"], local_dataset_root=local_dataset_root)
+            reward = local_dataset_reward_type(root)
+        augment_selection(catalog, selection, reward)
+
+    @classmethod
     def plan_train_shards(
         cls,
         requests: list[DatasetBuildRequest],
@@ -1281,6 +1328,7 @@ class PointMazeDataset(BaseOfflineDataset):
     ) -> dict:
         if partition_count < 1:
             raise ValueError(f"partition_count must be >= 1, got {partition_count}")
+        catalogs = {}
         configs = [cls._normalize_request(request) for request in requests]
         if not configs:
             raise ValueError("plan_train_shards requires at least one train request")
@@ -1295,6 +1343,7 @@ class PointMazeDataset(BaseOfflineDataset):
             for partition_index in range(partition_count)
         ]
         selections = []
+        selection_fingerprints = []
         episodes_by_variant = {}
 
         for config in configs:
@@ -1305,27 +1354,8 @@ class PointMazeDataset(BaseOfflineDataset):
                 raise ValueError(f"Duplicate train shard planning request for variant={config.variant!r}")
             variants.append(config.variant)
             prompt_count = len(cls._resolve_prompt_names(config))
-            if config.seed_map_selection is not None:
-                selection = build_seed_map_episode_selection(
-                    config.seed_map_selection,
-                    train_data_ratio=config.train_data_ratio,
-                    episode_transform=lambda episode: cls._seed_map_episode_transform(
-                        episode,
-                        config.family_data_config,
-                        config.variant,
-                    ),
-                )
-            else:
-                selection = select_variant_episode_indices(
-                    variant=config.variant,
-                    train_data_ratio=config.train_data_ratio,
-                    episode_keep_num=config.episode_keep_num,
-                    sampling_seed=config.sampling_seed,
-                    balanced_train_target=config.balanced_train_episode_count,
-                    episode_loader=cls._load_variant_episodes,
-                    family_data_config=config.family_data_config,
-                    local_dataset_root=config.local_dataset_root,
-                )
+            selection = cls._base_selection(config)
+            cls._add_failure_mix(config, selection, catalogs)
             episodes = selection["episodes"]
             step_counts = [len(episode.actions) for episode in episodes]
             variant_shards = split_episode_segments_for_partitions(
@@ -1349,6 +1379,15 @@ class PointMazeDataset(BaseOfflineDataset):
             selection_summary.pop("records", None)
             selection_summary["prompt_count"] = prompt_count
             selections.append(selection_summary)
+            fingerprint = selection_summary
+            if "failure_maps" in selection_summary:
+                fingerprint = {
+                    **selection_summary,
+                    "failure_maps": {
+                        key: report["selection_hash"] for key, report in selection_summary["failure_maps"].items()
+                    },
+                }
+            selection_fingerprints.append(fingerprint)
             episodes_by_variant[config.variant] = episodes
 
         empty_shards = [
@@ -1380,7 +1419,7 @@ class PointMazeDataset(BaseOfflineDataset):
                 "env_family": cls.ENV_FAMILY,
                 "partition_count": partition_count,
                 "variants": variants,
-                "selections": selections,
+                "selections": selection_fingerprints,
                 "shards": public_shards,
             }
         )
@@ -1475,6 +1514,7 @@ class PointMazeDataset(BaseOfflineDataset):
 
     @classmethod
     def build_batch(cls, requests: list[DatasetBuildRequest]) -> list["PointMazeDataset"]:
+        catalogs = {}
         configs = [cls._normalize_request(request) for request in requests]
         datasets: list[PointMazeDataset | None] = [None] * len(configs)
         jobs: list[PointMazeTokenizationJob] = []
@@ -1514,29 +1554,17 @@ class PointMazeDataset(BaseOfflineDataset):
                     "segment_count": len(base_config.episode_segments),
                 }
             else:
-                if base_config.seed_map_selection is not None:
-                    selection = build_seed_map_episode_selection(
-                        base_config.seed_map_selection,
-                        train_data_ratio=base_config.train_data_ratio,
-                        episode_transform=lambda episode: (
-                            cls._seed_map_episode_transform(
-                                episode,
-                                base_config.family_data_config,
-                                base_config.variant,
-                            )
-                        ),
-                    )
-                else:
-                    selection = select_variant_episode_indices(
-                        variant=base_config.variant,
-                        train_data_ratio=base_config.train_data_ratio,
-                        episode_keep_num=base_config.episode_keep_num,
-                        sampling_seed=base_config.sampling_seed,
-                        balanced_train_target=base_config.balanced_train_episode_count,
-                        episode_loader=cls._load_variant_episodes,
-                        family_data_config=base_config.family_data_config,
-                        local_dataset_root=base_config.local_dataset_root,
-                    )
+                selection = cls._base_selection(base_config)
+                if any(c.split == "train" for c in variant_configs):
+                    cls._add_failure_mix(base_config, selection, catalogs)
+                if "failure_maps" in selection:
+                    # Local integer cache keys for added episodes start after the base pool.
+                    signature = cls._hash_json_payload({
+                        "base_episodes": selection["base_episode_count"],
+                        "maps": {key: info["selection_hash"] for key, info in selection["failure_maps"].items()},
+                    })
+                    for idx in request_indices:
+                        configs[idx] = replace(configs[idx], failure_selection_hash=signature)
                 selection = _apply_selection_partition(selection, base_config)
             selection_for_summary = dict(selection)
             selection_for_summary.pop("episodes", None)
@@ -1698,6 +1726,7 @@ class PointMazeDataset(BaseOfflineDataset):
             balanced_train_episode_count=request.balanced_train_episode_count,
             sampling_seed=request.sampling_seed,
             family_data_config=cls._normalize_family_data_config(request.family_data_config),
+            failure_data_mix=normalize_failure_mix(request.failure_data_mix, cls.ENV_FAMILY, request.sampling_seed),
             local_dataset_root=_normalize_local_dataset_root(request.local_dataset_root),
             seed_map_selection=(
                 resolve_seed_map_selection(
@@ -1856,6 +1885,8 @@ class PointMazeDataset(BaseOfflineDataset):
         if config.random_obs_tag:
             payload["random_obs_tag"] = True
             payload["random_obs_tag_schema"] = RANDOM_OBS_TAG_SCHEMA
+        if config.failure_selection_hash is not None:
+            payload["failure_selection_hash"] = config.failure_selection_hash
         if config.family_data_config is not None:
             payload["family_data_config"] = config.family_data_config
         if config.episode_segments is not None:
@@ -2170,6 +2201,7 @@ class PointMazeDataset(BaseOfflineDataset):
                 "balanced_train_episode_count",
                 "sampling_seed",
                 "family_data_config",
+                "failure_data_mix",
                 "local_dataset_root",
                 "seed_map_selection",
                 "history_num",
@@ -2232,6 +2264,8 @@ class PointMazeDataset(BaseOfflineDataset):
                 samples = samples[: config.max_data_num]
                 print(f"[dataset] max_data_num={config.max_data_num}: using {len(samples)} samples")
             datasets[request_idx] = cls(config.variant, config.split, samples)
+            if config.split == "train" and "failure_maps" in selection:
+                datasets[request_idx].failure_maps = selection["failure_maps"]
 
     @staticmethod
     def _print_selection_summary(config: PointMazeBuildConfig, selection: dict):

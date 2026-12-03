@@ -13,6 +13,7 @@ from data.failure_corpus import (
     CLASSIFIER_VERSION, DIMENSIONS, SCHEMA_VERSION, DATA_FILE,
     episode_outcome, layout_hash, open_writer, read_corpus_index,
 )
+from data.failure_mix import FailureCatalog, failure_window, normalize_failure_mix
 from utils.failure_collection import _CollectionWaypointSolver
 
 
@@ -87,6 +88,58 @@ class FailureDataTest(unittest.TestCase):
         self.assertEqual(episode_outcome("pointmaze", point, horizon=10), ("other", None))
         self.assertEqual(episode_outcome("pointmaze", point, horizon=9), ("path_failure", None))
 
+    def test_pre_and_post_window_preserves_next_state_reward_and_timeout(self):
+        key = "umaze"
+        map_hash = layout_hash(get_env_facts("antmaze", key)["maze_map"])
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            make_corpus(root, "antmaze", "fall_failure", {key: map_hash}, length=540, fall=499)
+            for pre, post, expected in ((200, 20, (300, 520)), (None, 0, (0, 500)), (1000, 100, (0, 540))):
+                mix = normalize_failure_mix({"enabled": True, "fall_failure": {
+                    "episodes_per_map": 1, "dataset_paths": [tmp], "pre_fall_steps": pre, "post_fall_steps": post,
+                }}, "antmaze")
+                catalog = FailureCatalog("antmaze", mix)
+                selected, report = catalog.select(key, map_hash, "sparse", None, 10)
+                row = report["kinds"]["fall_failure"]["episodes"][0]
+                start, end = expected
+                self.assertEqual((row["start"], row["end"]), expected)
+                ep = selected[0]
+                index = next(r["attempt"] for r in read_corpus_index(root)[1] if r["trajectory_id"] == row["trajectory_id"])
+                original = episode("antmaze", 540, fall=499, marker=index)
+                np.testing.assert_array_equal(ep.actions, original.actions[start:end])
+                np.testing.assert_array_equal(ep.rewards, original.rewards[start:end])
+                np.testing.assert_array_equal(ep.observations["achieved_goal"], original.observations["achieved_goal"][start:end+1])
+                self.assertEqual(len(ep.infos["success"]), len(ep.actions) + 1)
+                self.assertFalse(ep.terminations.any())
+                self.assertEqual(np.flatnonzero(ep.truncations).tolist(), [len(ep.actions) - 1])
+        for f, bounds in ((0, (0, 21)), (539, (340, 540))):
+            self.assertEqual(failure_window({"kind": "fall_failure", "steps": 540, "first_fall": f},
+                                            {"pre_fall_steps": 200, "post_fall_steps": 20}), bounds)
+
+    def test_stable_selection_dedup_shortage_reward_layout_and_payload_integrity(self):
+        key = "open"
+        h = layout_hash(get_env_facts("pointmaze", key)["maze_map"])
+        with TemporaryDirectory() as tmp:
+            roots = [Path(tmp) / "a", Path(tmp) / "b"]
+            for root in roots:
+                make_corpus(root, "pointmaze", "path_failure", {key: h}, count=3)
+            def draw(count, reward="sparse", layout=h):
+                mix = normalize_failure_mix({"enabled": True, "path_failure": {
+                    "episodes_per_map": count, "dataset_paths": [str(p) for p in roots],
+                }}, "pointmaze", sampling_seed=10)
+                _, report = FailureCatalog("pointmaze", mix).select(key, layout, reward, None, 1)
+                return [r["trajectory_id"] for r in report["kinds"]["path_failure"]["episodes"]]
+            self.assertEqual(draw(2), draw(3)[:2])
+            with self.assertRaisesRegex(ValueError, "only 3 unique"):
+                draw(4)
+            for reward, layout in (("dense", h), ("sparse", "other")):
+                with self.assertRaisesRegex(ValueError, "mismatch"):
+                    draw(1, reward, layout)
+            with h5py.File(roots[0] / DATA_FILE, "a") as f:
+                f["episode_0/rewards"][0] += 1
+            with self.assertRaisesRegex(ValueError, "disagrees"):
+                draw(3)
+
     def test_resume_partial_attempt_and_writer_exclusion(self):
         h = layout_hash(get_env_facts("pointmaze", "open")["maze_map"])
         with TemporaryDirectory() as tmp:
@@ -133,6 +186,25 @@ class FailureDataTest(unittest.TestCase):
                 writer.finish()
             self.assertEqual(read_corpus_index(root), original)
 
+    def test_overlapping_corpora_can_move_and_environment_must_match(self):
+        key = "open"
+        h = layout_hash(get_env_facts("pointmaze", key)["maze_map"])
+        with TemporaryDirectory() as tmp:
+            a, b, c = (Path(tmp) / name for name in ("a", "b", "c"))
+            make_corpus(a, "pointmaze", "path_failure", {key: h}, count=2)
+            make_corpus(b, "pointmaze", "path_failure", {key: h}, count=3)
+            def select(paths):
+                mix = normalize_failure_mix({"enabled": True, "path_failure": {
+                    "dataset_paths": [str(p) for p in paths], "episodes_per_map": 3,
+                }}, "pointmaze")
+                return FailureCatalog("pointmaze", mix).select(key, h, "sparse", None, 1)[1]["selection_hash"]
+            before = select([a, b])
+            a.rename(c)
+            self.assertEqual(select([b, c]), before)
+            make_corpus(a, "pointmaze", "path_failure", {key: h}, env_id="other-env")
+            with self.assertRaisesRegex(ValueError, "environment mismatch"):
+                select([a, b])
+
     def test_same_name_checks_recipe_before_resuming_or_overwriting(self):
         map_hash = layout_hash(get_env_facts("pointmaze", "open")["maze_map"])
         with TemporaryDirectory() as tmp:
@@ -152,3 +224,16 @@ class FailureDataTest(unittest.TestCase):
                                "outcome": "path_failure", "first_fall": None}, episode("pointmaze", 7))
                 writer.finish()
             self.assertEqual(read_corpus_index(root)[0]["total_episodes"], 1)
+
+    def test_inactive_or_invalid_config(self):
+        for raw in (None, {}, {"enabled": False, "fall_failure": {"dataset_paths": ["/missing"]}},
+                    {"enabled": True, "selection_seed": None,
+                     "fall_failure": {"episodes_per_map": 0, "dataset_paths": ["/missing"]}}):
+            self.assertIsNone(normalize_failure_mix(raw, "pointmaze"))
+        def fall(**kwargs):
+            return {"enabled": True, "fall_failure": {"episodes_per_map": 1, "dataset_paths": ["/x"], **kwargs}}
+        for options in ({"pre_fall_steps": 0}, {"post_fall_steps": -1}, {"episodes_per_map": False}):
+            with self.assertRaises(ValueError):
+                normalize_failure_mix(fall(**options), "antmaze")
+        with self.assertRaisesRegex(ValueError, "requires AntMaze"):
+            normalize_failure_mix(fall(), "pointmaze")

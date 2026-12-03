@@ -1470,7 +1470,11 @@ class AntMazeSupportTest(unittest.TestCase):
                     **obs_payload,
                     **history_payload,
                 )
-                self.assertIn("Ant quadruped", rendered)
+                if name in {"dmap-minimal", "dmap-act-desc", "dmap-obs-desc"}:
+                    self.assertIn("Move the ant torso to the target xy position", rendered)
+                    self.assertIn(obs_payload["dmap"], rendered)
+                else:
+                    self.assertIn("Ant quadruped", rendered)
                 self.assertIn("Position:", rendered)
                 self.assertIn("Goal:", rendered)
                 self.assertIn("Torso:", rendered)

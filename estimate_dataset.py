@@ -22,6 +22,7 @@ import torch
 from transformers import AutoTokenizer
 
 from data.base_dataset import DatasetBuildRequest
+from data.failure_mix import FailureCatalog, failure_report, normalize_failure_mix
 from data.pointmaze.dataset import (
     _compute_sampled_episode_target,
     _variant_sampling_seed,
@@ -328,6 +329,7 @@ def build_dataset_request(
         balanced_train_episode_count=config.get("balanced_train_episode_count"),
         sampling_seed=config.get("sampling_seed", 0),
         family_data_config=_family_data_config(config),
+        failure_data_mix=config.get("failure_data_mix"),
         local_dataset_root=_local_dataset_root(config),
         seed_map_selection=(
             config.get("seed_map_train")
@@ -424,6 +426,8 @@ def _balanced_train_episode_count(
 
 def load_variant_data(config: dict, selected_variants: list[str]) -> list[VariantData]:
     dataset_cls = get_dataset(config["env_family"])
+    mix = normalize_failure_mix(config.get("failure_data_mix"), config["env_family"], config.get("sampling_seed", 0))
+    catalog = FailureCatalog(config["env_family"], mix) if mix else None
     if seed_map_section_enabled(config, "seed_map_train"):
         seed_map_selection = resolve_seed_map_selection(
             config["seed_map_train"],
@@ -443,6 +447,8 @@ def load_variant_data(config: dict, selected_variants: list[str]) -> list[Varian
                 seed_map_selection.source_tag,
             ),
         )
+        if catalog is not None:
+            dataset_cls.augment_failure_selection(catalog, selection, None)
         episodes = list(selection["episodes"])
         step_counts = [len(episode.actions) for episode in episodes]
         return [
@@ -494,6 +500,10 @@ def load_variant_data(config: dict, selected_variants: list[str]) -> list[Varian
             family_data_config=family_data_config,
             local_dataset_root=local_dataset_root,
         )
+        if catalog is not None:
+            dataset_cls.augment_failure_selection(catalog, selection, local_dataset_root)
+            episodes = selection["episodes"]
+            step_counts = [len(ep.actions) for ep in episodes]
         variant_data.append(
             VariantData(
                 variant=variant,
@@ -898,7 +908,9 @@ def build_estimate(
     peak_train_partition_bytes = (
         max(partition_memory_bytes) if partition_memory_bytes else total_train_memory_bytes
     )
+    maps = {key: value for data in variant_data for key, value in data.selection.get("failure_maps", {}).items()}
     return {
+        **({"failure_data_mix": failure_report(maps)} if maps else {}),
         "config": {
             "env_family": config["env_family"],
             "model_name": config["model_name"],
@@ -910,7 +922,7 @@ def build_estimate(
             "batch_size": int(config["batch_size"]),
             "max_data_num": max_data_num,
             "sample_seed": int(sample_seed),
-            "random_obs_tag": bool(config["random_obs_tag"]),
+            "random_obs_tag": bool(config.get("random_obs_tag", False)),
             "wall_sensing_version": sensing_config["wall_sensing_version"],
             "map_sensing_boundary_risk_threshold": (
                 sensing_config["map_sensing_boundary_risk_threshold"]
@@ -987,6 +999,8 @@ def print_text_report(estimate: dict) -> None:
     sampling = estimate["sampling"]
     print("=" * 112)
     print("[estimate] DATASET SIZE ESTIMATE")
+    if report := estimate.get("failure_data_mix"):
+        print(f"[estimate] Added failures: {report['counts']}")
     print(
         f"[estimate] env_family={cfg['env_family']}, model={cfg['model_name']}, "
         f"action_token_mode={cfg['action_token_mode']}"
