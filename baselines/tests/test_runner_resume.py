@@ -97,6 +97,20 @@ class RunnerResumeTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "network"):
                 _load_resume_context(config)
 
+    def test_changed_failure_selection_is_rejected_at_same_step_count(self) -> None:
+        config = _config()
+        config["failure_selection_hash"] = "original"
+        with tempfile.TemporaryDirectory() as directory:
+            checkpoint, trainer_state = self._source_run(directory, config)
+            config["resume"] = {"checkpoint": str(checkpoint), "trainer_state": str(trainer_state)}
+            self.assertIsNotNone(_load_resume_context(config))
+            config["failure_selection_hash"] = "different"
+            with self.assertRaisesRegex(ValueError, "failure_selection_hash"):
+                _load_resume_context(config)
+            del config["failure_selection_hash"]
+            with self.assertRaisesRegex(ValueError, "failure_selection_hash"):
+                _load_resume_context(config)
+
     def test_legacy_missing_dynamic_map_flag_is_equivalent_to_false(self) -> None:
         config = _config()
         source_config = dict(config)

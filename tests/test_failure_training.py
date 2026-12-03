@@ -7,15 +7,65 @@ from unittest.mock import patch
 
 import numpy as np
 
-from crossmaze import get_env_facts
+from baselines.config import normalize_baseline_config
+from baselines.data.loader import select_episode_splits
+from baselines.registry import resolve_baseline_selections
+from baselines.tests.seed_map_fixture import make_seed_map_corpus
+from crossmaze import SeedMapSpec, generate_seed_map, get_env_facts
 from data.antmaze.dataset import AntMazeDataset, _apply_antmaze_data_config
 from data.base_dataset import DatasetBuildRequest
 from data.failure_corpus import layout_hash
+from data.failure_mix import failure_report
+from data.seed_map_corpus import resolve_seed_map_selection
+from estimate_dataset import load_variant_data
 from tests.test_antmaze_support import _make_test_tokenizer
 from tests.test_failure_data import episode, make_corpus
 
 
 class FailureTrainingTest(unittest.TestCase):
+    def test_seed_split_only_extends_train_maps_with_identical_ids_across_backends(self):
+        spec = SeedMapSpec(size_mode="fixed", fixed_rows=7, fixed_cols=7)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = make_seed_map_corpus(root / "base", env_family="pointmaze", seed_map_spec=spec)
+            section = {"enabled": True, "dataset_path": str(base), "seed_count": 2, "seed_ranges": [[1, 3]],
+                       "trajectories_per_seed": 2, "split_unit": "seed", "selection_seed": 7}
+            selection = resolve_seed_map_selection(section, env_family="pointmaze")
+            config = {"env_family": "pointmaze", "seed_map_train": section, "train_data_ratio": .5,
+                      "prompt_templete_index": ["0"]}
+            original = load_variant_data(config, [selection.source_tag])[0]
+            seed = original.episodes[original.train_indices[0]].seed_map_metadata["map_seed"]
+            failure_key = f"seed-map-{seed}"
+            make_corpus(root / "fails", "pointmaze", "path_failure",
+                        {failure_key: layout_hash(generate_seed_map(seed, spec))})
+            mix = {"enabled": True, "path_failure": {"dataset_paths": [str(root / "fails")], "episodes_per_map": 1}}
+            for unit in ("seed", "trajectory"):
+                # For trajectory splitting both seeds may contribute train data.
+                if unit == "trajectory":
+                    other = 3 - seed
+                    make_corpus(root / "other", "pointmaze", "path_failure",
+                                {f"seed-map-{other}": layout_hash(generate_seed_map(other, spec))})
+                    mix["path_failure"]["dataset_paths"].append(str(root / "other"))
+                section["split_unit"] = unit
+                tag = resolve_seed_map_selection(section, env_family="pointmaze").source_tag
+                base_split = load_variant_data(config, [tag])[0]
+                result = load_variant_data({**config, "failure_data_mix": mix}, [tag])[0]
+                baseline = normalize_baseline_config({**{k: v for k, v in config.items() if k != "prompt_templete_index"},
+                    "algorithm": "gcbc", "train_mode": "single", "train_variants": ["umaze"],
+                    "failure_data_mix": mix, "evaluation": {"enabled": False}})
+                resolved = resolve_baseline_selections(baseline)
+                splits = select_episode_splits(baseline, resolved.train.selected_variants, resolved.train_reward_types,
+                                               seed_map_selection=resolved.seed_map_train)
+                reports = result.selection["failure_maps"]
+                self.assertEqual(failure_report(reports)["selection_hash"], splits.failure_data_mix["selection_hash"])
+                self.assertEqual(base_split.val_indices, result.val_indices)
+                self.assertEqual(base_split.val_steps, result.val_steps)
+                self.assertEqual(result.train_steps, base_split.train_steps + 7 * len(reports))
+                for idx in result.train_indices[len(base_split.train_indices):]:
+                    ep = result.episodes[idx]
+                    self.assertIn(f"seed-map-{ep.seed_map_metadata['map_seed']}", reports)
+                    self.assertEqual(layout_hash(ep.seed_map_prompt_vars["maze_map"]), ep.seed_map_metadata["map_hash"])
+
     def test_ant_filter_and_windows_through_all_action_modes_and_cache(self):
         variant = "umaze"
         h = layout_hash(get_env_facts("antmaze", variant)["maze_map"])

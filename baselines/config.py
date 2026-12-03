@@ -5,6 +5,7 @@ import math
 import os
 from collections.abc import Mapping
 
+from data.failure_mix import normalize_failure_mix
 from crossmaze.reward import normalize_reward_type
 from crossmaze.sensing_config import resolve_sensing_config
 
@@ -23,6 +24,7 @@ _TOP_LEVEL_KEYS = {
     "reward_type",
     "allow_mixed_reward_types",
     "local_dataset_root",
+    "failure_data_mix",
     "episode_keep_num",
     "episode_keep_per_variant",
     "balance_variant_episode_count",
@@ -1127,4 +1129,7 @@ def normalize_baseline_config(raw_config: dict) -> dict:
         normalized["seed_map_train"] = seed_map_train
     if seed_map_eval is not None:
         normalized["seed_map_eval"] = seed_map_eval
+    mix = normalize_failure_mix(raw.get("failure_data_mix"), env_family, sampling_seed)
+    if mix is not None:
+        normalized["failure_data_mix"] = mix
     return normalized

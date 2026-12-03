@@ -790,6 +790,8 @@ def prepare_gcrl_datasets(
         "variants": manifest_variants,
         "warnings": selected.warnings,
     }
+    if selected.failure_data_mix is not None:
+        manifest["failure_data_mix"] = selected.failure_data_mix
     if selected.seed_map_selection is not None:
         manifest["seed_map_selection"] = selected.seed_map_selection
         manifest["seed_map_manifest"] = selected.seed_map_manifest

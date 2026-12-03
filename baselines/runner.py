@@ -46,6 +46,7 @@ _RESUME_COMPATIBILITY_FIELDS = (
     "reward_type",
     "allow_mixed_reward_types",
     "local_dataset_root",
+    "failure_selection_hash",
     "episode_keep_num",
     "episode_keep_per_variant",
     "balance_variant_episode_count",
@@ -273,6 +274,10 @@ def train_baseline(config: dict) -> Path:
         selections.train_reward_types,
         seed_map_selection=selections.seed_map_train,
     )
+    if report := prepared.manifest.get("failure_data_mix"):
+        config = {**config, "failure_selection_hash": report["selection_hash"]}
+        resolved_config["failure_selection_hash"] = report["selection_hash"]
+        write_yaml(run_dir / "config.yaml", resolved_config)
     write_json(run_dir / "dataset_manifest.json", prepared.manifest)
     for warning in prepared.manifest["warnings"]:
         print(f"[baseline warning] {warning}")

@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -15,6 +15,7 @@ from minari import MinariDataset
 
 from crossmaze import CROSSMAZE_OBS_KEY, get_env_facts, list_variants
 from crossmaze.reward import normalize_reward_type, reward_typed_dataset_path
+from data.failure_mix import FailureCatalog, failure_report, normalize_failure_mix
 from data.local_rewards import local_dataset_reward_type
 from data.seed_map_corpus import (
     SeedMapSelection,
@@ -61,6 +62,7 @@ class SelectedEpisodeSplits:
     warnings: list[str]
     seed_map_selection: dict | None = None
     seed_map_manifest: dict | None = None
+    failure_data_mix: dict | None = None
 
 
 def _read_hdf5_tree(node):
@@ -410,13 +412,33 @@ def select_episode_splits(
     seed_map_selection: SeedMapSelection | None = None,
 ) -> SelectedEpisodeSplits:
     """Load and deterministically split raw episodes for any baseline backend."""
-    if seed_map_selection is not None:
-        return _select_seed_map_episode_splits(
-            config,
-            selected_variants,
-            reward_types,
-            seed_map_selection,
+    if seed_map_selection is None:
+        selected = _select_fixed_splits(config, selected_variants, reward_types)
+    else:
+        selected = _select_seed_map_episode_splits(config, selected_variants, reward_types, seed_map_selection)
+    mix = normalize_failure_mix(config.get("failure_data_mix"), config["env_family"], config["sampling_seed"])
+    if mix is None:
+        return selected
+
+    catalog = FailureCatalog(config["env_family"], mix)
+    reports = {}
+    splits = {}
+    for variant, split in selected.variants.items():
+        episodes = list(split.loaded.episodes)
+        indices = list(split.train_indices)
+        reports.update(catalog.append(variant, episodes, indices, reward_types[variant]))
+        splits[variant] = replace(
+            split,
+            loaded=replace(split.loaded, episodes=episodes),
+            train_indices=indices,
+            sampled_target=split.sampled_target + len(indices) - len(split.train_indices),
         )
+    report = failure_report(reports)
+    report["training_updates"] = config["n_steps"]
+    return replace(selected, variants=splits, failure_data_mix=report)
+
+
+def _select_fixed_splits(config, selected_variants, reward_types):
     available = set(list_variants(config["env_family"]))
     unknown_keep_variants = sorted(
         set(config["episode_keep_per_variant"]) - available
@@ -574,6 +596,8 @@ def prepare_datasets(
         "variants": manifest_variants,
         "warnings": selected.warnings,
     }
+    if selected.failure_data_mix is not None:
+        manifest["failure_data_mix"] = selected.failure_data_mix
     if selected.seed_map_selection is not None:
         manifest["seed_map_selection"] = selected.seed_map_selection
         manifest["seed_map_manifest"] = selected.seed_map_manifest
