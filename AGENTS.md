@@ -49,6 +49,12 @@ Conventional offline RL baselines:
 - CRL/HIQL/QRL/GCBC use the independent JAX environment created by `bash baselines/setup_gcrl_env.sh`; run them with `micromamba run -n llm_offline_gcrl python baseline_train.py --config baselines/configs/base.pointmaze.yaml baselines/configs/crl.yaml` (or the corresponding algorithm YAML).
 - `n_steps` is the number of minibatch updates; `n_steps_per_epoch` is only the logging/checkpoint/evaluation grouping for either baseline backend.
 
+OGBench 原生 GCRL 对照：
+- 使用独立入口 `micromamba run -n llm_offline_gcrl python baseline_ogbench_train.py --config <yaml>`，目前限定 `antmaze-medium-navigate-v0`。
+- `baselines/gcrl/ogbench.py` 复用仓库四种 GCRL agents 与轨迹采样器，使用固定 commit `1d4140997f60c52c6fb0702ec100dc988b18c548` 的 OGBench 原生环境与完整 29D 目标，作为 CrossMaze 环境构造约束的显式例外，不改变现有入口。
+- 原生数据保留官方 1000/100 条训练/验证轨迹，丢弃每条末尾没有 next state 的动作；不加地图特征或额外标准化，五任务测评使用官方目标与成功语义。
+- 原生入口的 `.msgpack` checkpoint 暂不支持严格续训，依赖安装与完整实验协议见 `baselines/README.md`。
+
 Prefer `micromamba run -n llm_offline` for Python commands in this repo.
 
 ## Architecture

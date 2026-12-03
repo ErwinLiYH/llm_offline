@@ -382,3 +382,28 @@ evaluation:
       reset_cell: [3, 1]
       goal_cell: [1, 1]
 ```
+
+## OGBench 原生 GCRL 对照
+
+`baseline_ogbench_train.py --config <yaml>` 是独立入口，目前仅支持 `antmaze-medium-navigate-v0` 的 CRL、HIQL、QRL、GCBC。
+算法与目标采样直接复用 `baselines/gcrl/agents.py` 和 `GCRLDataset`，新增适配器位于 `baselines/gcrl/ogbench.py`。
+它使用 OGBench 原生环境而不是 CrossMaze 环境，不改变已有 Minari/CrossMaze 训练入口。
+数据保留官方 1000 条训练与 100 条验证轨迹，每条 1001 个状态和 1000 个有效动作，丢弃没有 next state 的末尾动作。
+输入为原生 29 维状态和 29 维目标，不添加地图特征或观测标准化。
+测评使用原生五任务、`info["goal"]`、成功判定和 1000 步 horizon，动作采用仓库策略的确定性预测。
+每个 episode 的 seed 为 `evaluation.seed + (task_id-1)*10000 + episode_index`，同步设置 NumPy、环境和 action-space RNG，并在测评后恢复全局 RNG 状态。
+默认实验为每算法 2M 次更新、每 100k 保存与测评、每任务 30 个 episode，不录视频、不自动早停。
+OGBench 固定为 commit `1d4140997f60c52c6fb0702ec100dc988b18c548`（1.2.1），`dm_control` 固定为 1.0.34，沿用 GCRL 环境中的 JAX/Flax/MuJoCo 版本。
+安装附加依赖：
+
+```bash
+micromamba run -n llm_offline_gcrl python -m pip install \
+  'ogbench @ https://github.com/seohongpark/ogbench/archive/1d4140997f60c52c6fb0702ec100dc988b18c548.zip' \
+  'dm_control==1.0.34' 'mujoco==3.6.0' 'gymnasium==1.2.3' 'numpy==2.2.6'
+```
+
+实验配置与来源映射保存在 `baselines/experiments/official/ogbench_antmaze_medium_navigate_2M_20261115T070638Z/`。
+结果目录包含 `training.jsonl`、`evaluation.jsonl`、`best.json`、`status.json` 和带 SHA256 元数据的 `.msgpack` checkpoint。
+训练日志记录采样时刻的最后一个 minibatch 指标，不是整个日志区间均值。
+Checkpoint 保存 Flax agent 与优化器状态，但本入口尚不支持恢复训练，不能据此宣称可严格续训。
+已有输出目录拒绝覆盖，四算法通过短训练和五任务预检后才启动正式训练。
