@@ -74,6 +74,7 @@ exp_configs/
 local_references/
 score_results/
 baseline_runs/
+results_additional/
 
 # Local baseline experiment workspaces
 /baselines/experiments/
