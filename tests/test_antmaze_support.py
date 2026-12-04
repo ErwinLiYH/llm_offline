@@ -152,6 +152,30 @@ def _make_test_tokenizer(path: str):
 
 
 class AntMazeSupportTest(unittest.TestCase):
+    def test_failure_horizons_in_contract_and_rollout(self):
+        import local_antmaze_gen
+        from utils.failure_collection import generate_failures
+
+        argv = ["local_antmaze_gen.py", "--variants", "local-layout-01", "ultra", "--target-episodes", "1",
+                "--failure-kind", "path_failure", "--policy-file", __file__]
+        with mock.patch("sys.argv", argv):
+            with self.assertRaisesRegex(ValueError, "--max-episode-steps"):
+                generate_failures(local_antmaze_gen.parse_args(), "antmaze")
+
+        for extra, expected in (([], [1000, 2000]), (["--max-episode-steps", "700"], [700, 700])):
+            with (
+                self.subTest(extra=extra),
+                mock.patch("sys.argv", [*argv, "--use-env-horizon", *extra]),
+                mock.patch("utils.failure_collection.open_writer") as writer,
+                mock.patch("utils.failure_collection._collect_maps", return_value=[]) as collect,
+            ):
+                writer.return_value.__enter__.return_value.complete = False
+                generate_failures(local_antmaze_gen.parse_args(), "antmaze")
+                stored = [call.args[1]["collection"]["max_episode_steps"] for call in writer.call_args_list]
+                executed = [call.args[2]["max_episode_steps"] for call in collect.call_args_list]
+                self.assertEqual(stored, expected)
+                self.assertEqual(executed, expected)
+
     def test_data_config_filter_success_removes_raw_failed_episodes_before_truncate(self):
         episodes = [
             _fake_antmaze_preprocess_episode(success_state_indices=[]),

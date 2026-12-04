@@ -152,7 +152,12 @@ def parse_args():
         "--max-episode-steps",
         type=int,
         default=None,
-        help="Override each variant's horizon. Required for failure collection.",
+        help="Override each variant's horizon. Failure collection requires this or --use-env-horizon.",
+    )
+    parser.add_argument(
+        "--use-env-horizon",
+        action="store_true",
+        help="In failure collection, use each map's environment horizon unless --max-episode-steps is given.",
     )
     parser.add_argument(
         "--policy-file",

@@ -334,8 +334,12 @@ def _collect_maps(writer, specs, runtime, map_attempts, workers, budget):
 
 
 def generate_failures(args, family):
-    if args.max_episode_steps is None or args.max_episode_steps < 1:
+    horizon = args.max_episode_steps
+    use_env_horizon = family == "antmaze" and getattr(args, "use_env_horizon", False)
+    if horizon is None and not use_env_horizon:
         raise ValueError("Failure collection requires explicit positive --max-episode-steps")
+    if horizon is not None and horizon < 1:
+        raise ValueError("--max-episode-steps must be positive")
     if args.max_episode_attempts is not None and args.max_episode_attempts < 1:
         raise ValueError("--max-episode-attempts must be positive")
     if args.failure_kind == "fall_failure" and family != "antmaze":
@@ -345,12 +349,14 @@ def generate_failures(args, family):
     budget = args.max_episode_attempts or target * 100
     settings = {
         "env_family": family, "kind": args.failure_kind, "collection_seed": args.seed,
-        "max_episode_steps": args.max_episode_steps, "hard_sample": args.hard_sample,
+        "hard_sample": args.hard_sample,
         "hard_sample_alpha": args.hard_sample_alpha, "hard_sample_top_n": args.hard_sample_top_n,
         "hard_sample_max_path_len": args.hard_sample_max_path_len, "action_noise": 0.5,
         "strategy": wrong_turn.STRATEGY if args.failure_kind == "path_failure" else "natural_controller_v1",
     }
+    runtime_options = {}
     if family == "antmaze":
+        runtime_options["policy_file"] = str(args.policy_file.expanduser().resolve())
         settings.update(
             mode=args.mode,
             diverse_cell_mode=args.diverse_cell_mode,
@@ -366,11 +372,8 @@ def generate_failures(args, family):
     common_contract = {
         "schema_version": SCHEMA_VERSION, "classifier_version": classifier, "source_kind": "failure",
         "env_family": family, "kind": args.failure_kind, "dimensions": list(DIMENSIONS[family]),
-        "collection": settings, "episodes_per_map": target,
+        "episodes_per_map": target,
     }
-    runtime = dict(settings)
-    if family == "antmaze":
-        runtime["policy_file"] = str(args.policy_file.expanduser().resolve())
     workers = min(args.num_workers, target, budget)
     shortages = []
     with ExitStack() as stack:
@@ -381,16 +384,19 @@ def generate_failures(args, family):
             map_attempts = map
             stack.callback(_close_worker)
         for root, specs in datasets.items():
+            # Each fixed corpus has one variant. Procedural AntMaze maps share a horizon.
+            collection = {**settings, "max_episode_steps": horizon or specs[0][1].get("max_episode_steps", 1000)}
             maps = {
                 key: {**meta, "map_hash": layout_hash(env["maze_map"]), "reward_type": env["reward_type"], "env_id": env["id"]}
                 for key, env, meta in specs
             }
+            contract = {**common_contract, "maps": maps, "collection": collection}
             print(f"[failure collection] corpus={root} kind={args.failure_kind} target/map={target} budget/map={budget}", flush=True)
-            with open_writer(root, {**common_contract, "maps": maps}, overwrite=args.overwrite) as writer:
+            with open_writer(root, contract, overwrite=args.overwrite) as writer:
                 if writer.complete:
                     print(f"[failure collection] already complete: {root}")
                     continue
-                missing = _collect_maps(writer, specs, runtime, map_attempts, workers, budget)
+                missing = _collect_maps(writer, specs, {**collection, **runtime_options}, map_attempts, workers, budget)
                 if missing:
                     shortages.extend(missing)
                 else:

@@ -4,6 +4,15 @@ PointMaze 和 AntMaze 可以为每张训练地图额外抽取指定条数的失�
 
 ## 采集
 
+集群上用下面的入口生成路径失败数据。默认每张固定地图采 AntMaze 500 条、PointMaze 750 条，`WRONG_BRANCH_CELLS` 默认为 10。两个作业都写入 `${PROJECTDIR}/local_datasets`，可用 `DATASET_ROOT` 覆盖。在已激活的 `d4rl_datagen` 环境中，同名 `.sh` 可直接在本机运行。
+
+```bash
+sbatch sbatch/datagen.ant.path_failure.slurm
+sbatch sbatch/datagen.point.path_failure.slurm
+```
+
+用 `--variants local-layout-01 ultra` 可选 AntMaze 固定地图。用 `--use-seed-map --seed-map-start 1 --seed-map-end 34 --seed-map-trajectories-per-seed 20` 可改采每张程序地图 20 条。默认续采同一配置，已满配额的目录会跳过。
+
 在 `d4rl_datagen` 环境里，用原有生成器加 `--failure-kind` 单独采集。下面的命令把两种 AntMaze 数据写到项目的 `local_datasets/`。每个输出目录都会打印为 `[failure collection] corpus=...`。可用 `--dataset-root` 指定其他存放位置。
 
 ```bash
@@ -32,7 +41,7 @@ micromamba run -n d4rl_datagen python local_pointmaze_gen.py \
 - **倒地失败。** 用 AntMaze 原有路点控制器、SAC 和动作噪声跑完整回合。整个回合从未成功且至少一次翻倒才能入库。成功标记按动作对齐，跳过 Minari 的 reset info。
 - **倒地判定。** 检查动作后的躯干高度及朝向。单位四元数按 `[w,x,y,z]` 排列，躯干高度低于 0.35 且 `1 - 2*(qx² + qy²) < 0` 时判为倒地。姿态四元数无效时沿用高度低于 0.30 的回退条件。这是明显翻倒的单步判定。
 - **路线采样。** 打开 `--hard-sample` 时沿用原起终点对、难度权重、top-N 和最长路径限制，每次尝试重新抽一对。不开启时使用环境 reset。倒地采集沿用自然控制器，超出 QIteration 50 格规划范围时使用广度优先搜索。20 格只用于事后分析。
-- **预算与续采。** 必须显式传正数 `--max-episode-steps`。每张地图的总尝试预算默认是该图目标条数的 100 倍，`--max-episode-attempts` 可覆盖。配额不足会报告地图及缺口。用同一条命令提高预算可继续，已提交的尝试不重跑。
+- **预算与续采。** 用正数 `--max-episode-steps` 指定回合时限。AntMaze 也可用 `--use-env-horizon` 按地图选时限，当前作业中的常规地图为 1000 步、`ultra` 为 2000 步。显式传入的 `--max-episode-steps` 优先。每张地图的总尝试预算默认是该图目标条数的 100 倍，`--max-episode-attempts` 可覆盖。配额不足会报告地图及缺口。用同一条命令提高预算可继续，已提交的尝试不重跑。
 
 固定地图沿用注册的数据集名，在版本号前插入 `path_failure` 或 `fall_failure`。例如上面两条 AntMaze 命令分别生成 `antmaze-local-layout-01-fall_failure-v0` 和 `antmaze-local-layout-01-path_failure-v0`。传多个 `--variants` 时每张地图各自占一个同级目录。切换到非默认奖励时保留奖励标签，例如 `pointmaze-local-layoutV2-01-dense-path_failure-v0`。
 
