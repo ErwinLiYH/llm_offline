@@ -12,7 +12,9 @@ import h5py
 
 from crossmaze import eval_env_spec, get_env_facts
 from crossmaze.seed_map import build_seed_map_env_paras
-from data.failure_corpus import DATA_FILE, DIMENSIONS, KINDS, digest, layout_hash, read_corpus_index, read_episode
+from data.failure_corpus import (
+    DATA_FILE, DIMENSIONS, KINDS, FailureValidator, digest, layout_hash, read_corpus_index, read_episode,
+)
 
 
 def _integer(value, field, minimum=None):
@@ -94,7 +96,7 @@ class FailureCatalog:
         self.family = family
         self.mix = mix
         self.sources = defaultdict(list)
-        self.horizons = {}
+        self.validators = {}
         for kind in KINDS:
             for path in mix.get(kind, {}).get("dataset_paths", []):
                 manifest, records = read_corpus_index(Path(path))
@@ -102,7 +104,7 @@ class FailureCatalog:
                 if (contract["env_family"] != family or contract["kind"] != kind or
                         contract["dimensions"] != list(DIMENSIONS[family])):
                     raise ValueError(f"Failure corpus {path} does not match {family}/{kind}")
-                self.horizons[path] = contract["collection"]["max_episode_steps"]
+                self.validators[path] = FailureValidator(contract)
                 by_map = defaultdict(list)
                 for record in records:
                     by_map[record["map_key"]].append(record)
@@ -150,7 +152,7 @@ class FailureCatalog:
                     source_hash, path, record = records[identity]
                     if path not in handles:
                         handles[path] = stack.enter_context(h5py.File(Path(path) / DATA_FILE, "r"))
-                    episode = read_episode(handles[path], record, self.family, self.horizons[path])
+                    episode = read_episode(handles[path], record, self.family, validator=self.validators[path])
                     start, end = failure_window(record, options)
                     episode = _slice_episode(episode, start, end)
                     row = {

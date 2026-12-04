@@ -32,6 +32,7 @@ from crossmaze.seed_map import (
     normalize_seed_map_spec,
     stable_seed_map_int,
 )
+from data.wrong_turn import DEFAULT_BRANCH_CELLS
 from data.seed_map_corpus import (
     append_minari_shard_to_seed_map_corpus,
     create_seed_map_corpus,
@@ -125,6 +126,8 @@ def parse_args():
         help="Collect a separate corpus of path failures.",
     )
     parser.add_argument("--num-workers", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--wrong-branch-cells", type=int, default=DEFAULT_BRANCH_CELLS,
+                        help="Stop a path failure after this many distinct wrong-branch cells or at a dead end.")
     parser.add_argument("--target-episodes", type=int)
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--seed", type=int, default=0)
@@ -397,8 +400,12 @@ def _waypoint_action(controller: WaypointController, obs: dict) -> np.ndarray:
     return _clip_action(action)
 
 
+def _pd_action(obs: dict, target_xy: np.ndarray) -> np.ndarray:
+    return 10.0 * (target_xy - obs["achieved_goal"]) - obs["observation"][2:]
+
+
 def _hold_action(obs: dict, noise_std: float) -> np.ndarray:
-    action = 10.0 * (obs["desired_goal"] - obs["achieved_goal"]) - obs["observation"][2:]
+    action = _pd_action(obs, obs["desired_goal"])
     if noise_std > 0:
         action += np.random.randn(*action.shape) * noise_std
     return _clip_action(action)

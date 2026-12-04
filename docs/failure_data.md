@@ -13,7 +13,7 @@ micromamba run -n d4rl_datagen python local_antmaze_gen.py \
 
 micromamba run -n d4rl_datagen python local_antmaze_gen.py \
   --variants local-layout-01 --hard-sample --failure-kind path_failure \
-  --target-episodes 20 --max-episode-steps 1000 --num-workers 2
+  --target-episodes 20 --wrong-branch-cells 10 --max-episode-steps 1000 --num-workers 2
 ```
 
 PointMaze 用 `local_pointmaze_gen.py --failure-kind path_failure`。两个入口都支持原有的 `--use-seed-map`、半开种子区间、尺寸和 `--seed-map-trajectories-per-seed`。下面的命令为 33 张程序生成的地图各采 20 条路径失败轨迹。
@@ -26,10 +26,12 @@ micromamba run -n d4rl_datagen python local_pointmaze_gen.py \
   --max-episode-steps 1350 --num-workers 4
 ```
 
-- **路径失败。** 导航控制器追踪不同于真实目标的可达路点，进入路点格后再选一个。环境里的目标、奖励和 success 都按真实目标计算。只保存到时限仍未成功的回合，AntMaze 还要求全程未翻倒。
+- **路径失败。** `uniform_wrong_turn_v2` 从起点到真实目标取一条四邻最短参考路线，最短路并列时按上、下、左、右取第一步。在进入目标九宫格之前，从所有合格的决策格中均匀抽一个，再从该格的合格错出口中均匀抽一条。起点只有存在错出口时才参与。错出口必须增加到真实目标的最短距离，并能走出满足停止条件的支路。其他等长最短出口属于正确方向。
+- **错后停止。** PointMaze 用 PD，AntMaze 用 SAC，依次追踪相邻格中心。走错后，整条参考路线、目标格及其八邻格、已经走过的错支格均禁止进入。`--wrong-branch-cells K` 默认为 10。实际进入第一个错误格计 1 格；进入第 K 个格或原地图上只有来路一个出口的真实死胡同时，在该动作结束处截断。两者同时满足时记为 `length`。环境奖励、真实目标与下一观测照常记录，末步标记为 truncated。达到采集时限但未完成支路、偏离路线、成功或翻倒的尝试均跳过。
+- **轨迹核验。** 索引的 `wrong_turn` 包含完整参考路线 `reference`、零基分叉位置 `fork_index`（0 为起步走错）、错支格序列 `branch`、首次进入错支的零基动作 `first_wrong_step` 和停止原因 `length | dead_end`。写入和训练读取时都会按真实地图和实际 xy 重建跨格顺序。AntMaze 另存每个动作的 5 个物理子步坐标 `infos/substep_xy`。新旧策略有独立的版本和内容哈希，已有旧路径语料可用 `--overwrite` 重采。
 - **倒地失败。** 用 AntMaze 原有路点控制器、SAC 和动作噪声跑完整回合。整个回合从未成功且至少一次翻倒才能入库。成功标记按动作对齐，跳过 Minari 的 reset info。
 - **倒地判定。** 检查动作后的躯干高度及朝向。单位四元数按 `[w,x,y,z]` 排列，躯干高度低于 0.35 且 `1 - 2*(qx² + qy²) < 0` 时判为倒地。姿态四元数无效时沿用高度低于 0.30 的回退条件。这是明显翻倒的单步判定。
-- **路线采样。** 打开 `--hard-sample` 时沿用原起终点对、难度权重、top-N 和最长路径限制，每次尝试重新抽一对。不开启时使用环境 reset。20 格只用于事后分析。当控制器的目标超出原 QIteration 能解出的 50 格时，采集器用广度优先搜索给出最短路点序列。
+- **路线采样。** 打开 `--hard-sample` 时沿用原起终点对、难度权重、top-N 和最长路径限制，每次尝试重新抽一对。不开启时使用环境 reset。倒地采集沿用自然控制器，超出 QIteration 50 格规划范围时使用广度优先搜索。20 格只用于事后分析。
 - **预算与续采。** 必须显式传正数 `--max-episode-steps`。每张地图的总尝试预算默认是该图目标条数的 100 倍，`--max-episode-attempts` 可覆盖。配额不足会报告地图及缺口。用同一条命令提高预算可继续，已提交的尝试不重跑。
 
 固定地图沿用注册的数据集名，在版本号前插入 `path_failure` 或 `fall_failure`。例如上面两条 AntMaze 命令分别生成 `antmaze-local-layout-01-fall_failure-v0` 和 `antmaze-local-layout-01-path_failure-v0`。传多个 `--variants` 时每张地图各自占一个同级目录。切换到非默认奖励时保留奖励标签，例如 `pointmaze-local-layoutV2-01-dense-path_failure-v0`。

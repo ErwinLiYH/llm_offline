@@ -20,6 +20,9 @@ import uuid
 import h5py
 import numpy as np
 
+from crossmaze import get_env_facts
+from crossmaze.seed_map import generate_seed_map
+from data import wrong_turn
 from data.episode_outcomes import _fall_transition_mask, _success_transition_mask
 
 KINDS = ("path_failure", "fall_failure")
@@ -55,7 +58,7 @@ def write_atomic(path, data):
         tmp.unlink(missing_ok=True)
 
 
-def episode_outcome(family, episode, *, horizon):
+def episode_outcome(family, episode, *, horizon, completed_wrong_turn=False):
     """Classify an entire rollout. Never infer success from rewards or reset info."""
     length = len(episode.actions)
     values = np.asarray(episode.infos["success"])
@@ -70,7 +73,8 @@ def episode_outcome(family, episode, *, horizon):
         outcome = "success"
     elif first_fall is not None:
         outcome = "fall_failure"
-    elif length == horizon and episode.truncations[-1] and not episode.terminations[-1]:
+    elif (length == horizon or (completed_wrong_turn and length <= horizon)) and (
+            episode.truncations[-1] and not episode.terminations[-1]):
         outcome = "path_failure"
     else:
         outcome = "other"
@@ -114,15 +118,49 @@ def validate_episode(family, episode):
         raise ValueError("Failure action outside [-1, 1]")
 
 
-def read_episode(handle, record, family, horizon):
+class FailureValidator:
+    def __init__(self, contract):
+        self.contract = contract
+        self.new_path = contract["collection"].get("strategy") == wrong_turn.STRATEGY
+        self.mazes = {}
+        if self.new_path:
+            wrong_turn.validate_branch_limit(contract["collection"].get("wrong_branch_cells"))
+            if contract["kind"] != "path_failure" or contract["classifier_version"] != wrong_turn.CLASSIFIER_VERSION:
+                raise ValueError("Wrong-turn collection requires the version 2 path classifier")
+
+    def outcome(self, episode, record):
+        contract = self.contract
+        family = contract["env_family"]
+        if self.new_path:
+            key = record["map_key"]
+            if key not in self.mazes:
+                spec = contract["maps"][key]
+                if "map_seed" in spec:
+                    layout = generate_seed_map(spec["map_seed"], spec["seed_map_spec"])
+                    scale = get_env_facts(family, "umaze")["maze_size_scaling"]
+                else:
+                    facts = get_env_facts(family, spec["variant"])
+                    layout, scale = facts["maze_map"], facts["maze_size_scaling"]
+                if layout_hash(layout) != spec["map_hash"]:
+                    raise ValueError(f"Wrong-turn layout mismatch for {key}")
+                self.mazes[key] = wrong_turn.WrongTurnMaze(layout, scale)
+            self.mazes[key].verify(episode, record["wrong_turn"], contract["collection"]["wrong_branch_cells"], family)
+        return episode_outcome(family, episode, horizon=contract["collection"]["max_episode_steps"],
+                               completed_wrong_turn=self.new_path)
+
+
+def read_episode(handle, record, family, horizon=None, *, validator=None):
     group = handle[record["episode_group"]]
     episode = SimpleNamespace(
         **{name: group[name][()] for name in ("actions", "rewards", "terminations", "truncations")},
         **{name: {k: ds[()] for k, ds in group[name].items()} for name in ("observations", "infos")},
     )
     validate_episode(family, episode)
+    if validator is None and (horizon is None or "wrong_turn" in record):
+        validator = FailureValidator(_read_manifest(Path(handle.filename).parent.parent)["contract"])
+    actual = validator.outcome(episode, record) if validator else episode_outcome(family, episode, horizon=horizon)
     if (len(episode.actions) != record["steps"] or trajectory_id(episode) != record["trajectory_id"]
-            or episode_outcome(family, episode, horizon=horizon) != (record["kind"], record["first_fall"])):
+            or actual != (record["kind"], record["first_fall"])):
         raise ValueError(f"Failure episode disagrees with its index: {record['trajectory_id']}")
     return episode
 
@@ -130,8 +168,10 @@ def read_episode(handle, record, family, horizon):
 def _read_manifest(root):
     manifest = json.loads((root / "manifest.json").read_text())
     contract = manifest.get("contract", {})
+    is_wrong_turn = contract.get("collection", {}).get("strategy") == wrong_turn.STRATEGY
+    version = wrong_turn.CLASSIFIER_VERSION if is_wrong_turn else CLASSIFIER_VERSION
     if (contract.get("source_kind") != "failure" or contract.get("schema_version") != SCHEMA_VERSION
-            or contract.get("classifier_version") != CLASSIFIER_VERSION):
+            or contract.get("classifier_version") != version):
         raise ValueError(f"Unsupported failure corpus at {root}")
     return manifest
 
@@ -166,6 +206,8 @@ def read_corpus_index(root):
     for r in records:
         if r["kind"] != contract["kind"] or r["map_hash"] != contract["maps"][r["map_key"]]["map_hash"]:
             raise ValueError(f"Failure corpus map or kind mismatch at {root}")
+        if ("wrong_turn" in r) != (contract["collection"].get("strategy") == wrong_turn.STRATEGY):
+            raise ValueError(f"Failure corpus wrong-turn metadata mismatch at {root}")
     return manifest, records
 
 
@@ -173,6 +215,7 @@ class FailureWriter:
     def __init__(self, root, contract, overwrite):
         self.root = root
         self.contract = contract
+        self.validator = FailureValidator(contract)
         self.records = []
         self.attempts = Counter()
         self.saved = Counter()
@@ -244,7 +287,7 @@ class FailureWriter:
         if episode is not None:
             family = self.contract["env_family"]
             validate_episode(family, episode)
-            actual = episode_outcome(family, episode, horizon=self.contract["collection"]["max_episode_steps"])
+            actual = self.validator.outcome(episode, attempt)
             if actual != (self.contract["kind"], attempt["first_fall"]) or attempt["outcome"] != actual[0]:
                 raise ValueError(f"Attempt does not qualify for {self.contract['kind']}: {actual}")
             identity = trajectory_id(episode)
@@ -264,6 +307,8 @@ class FailureWriter:
                     "steps": len(episode.actions), "attempt": attempt["attempt"],
                     "seed": attempt["seed"],
                 }
+                if self.validator.new_path:
+                    attempt["record"]["wrong_turn"] = attempt["wrong_turn"]
         with self.journal.open("ab") as stream:
             stream.write(json_bytes(attempt) + b"\n")
             stream.flush()
