@@ -145,12 +145,30 @@ class SpatialObservationScaler(StandardObservationScaler):
     """Standardize numeric features but preserve map codes/padding exactly."""
     layout: dict = field(default_factory=dict)
 
+    def _map_indices(self) -> list[int]:
+        cached = self.__dict__.get("_cached_map_indices")
+        if cached is None:
+            cached = map_indices(self.layout)
+            self.__dict__["_cached_map_indices"] = cached
+        return cached
+
+    def _torch_indices(self, device: torch.device) -> torch.Tensor:
+        cache = self.__dict__.get("_torch_index_cache")
+        if cache is None:
+            cache = {}
+            self.__dict__["_torch_index_cache"] = cache
+        tensor = cache.get(device)
+        if tensor is None:
+            tensor = torch.tensor(self._map_indices(), dtype=torch.long, device=device)
+            cache[device] = tensor
+        return tensor
+
     def _torch_preserve(self, original, transformed):
-        indices = torch.tensor(map_indices(self.layout), device=original.device)
+        indices = self._torch_indices(original.device)
         return transformed.index_copy(-1, indices, original.index_select(-1, indices))
 
     def _numpy_preserve(self, original, transformed):
-        indices = map_indices(self.layout)
+        indices = self._map_indices()
         transformed[..., indices] = original[..., indices]
         return transformed
 

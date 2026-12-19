@@ -50,6 +50,7 @@ class SpatialEncoderTest(unittest.TestCase):
         np.testing.assert_allclose(scaler.reverse_transform_numpy(scaled), values, atol=1e-6)
         tensor = torch.from_numpy(values)
         torch_scaled = scaler.transform(tensor)
+        self.assertIs(scaler._torch_indices(tensor.device), scaler._torch_indices(tensor.device))
         torch.testing.assert_close(torch_scaled[:, indices], tensor[:, indices], rtol=0, atol=0)
         torch.testing.assert_close(scaler.reverse_transform(torch_scaled), tensor)
         channels, valid = map_channels(tensor, layout)
