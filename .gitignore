@@ -27,6 +27,7 @@ resultsV2/
 
 # Datasets / caches
 local_datasets/
+local_datasets_m16_small/
 local_datasets_noholding/
 local_dataset_backups/
 local_datasets_backups2/
