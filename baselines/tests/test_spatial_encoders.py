@@ -21,15 +21,23 @@ class SpatialEncoderTest(unittest.TestCase):
     def test_configuration_rejects_invalid_combinations(self):
         for override in (
             {"observation": {}},
-            {"algorithm": "hiql"},
             {"network": {"architecture": "transformer_map", "spatial": {"transformer_dim": 10}}},
             {"network": {"architecture": "cnn_map", "spatial": {"cnn_channels": []}}},
+            {"network": {"architecture": "cnn_map", "use_batch_norm": True}},
+            {"network": {"architecture": "cnn_map", "dropout_rate": 0.1}},
         ):
             raw = {"train_variants": ["umaze"], "network": {"architecture": "cnn_map"},
                    "observation": {"include_map": True}}
             raw.update(override)
             with self.subTest(override=override), self.assertRaises(ValueError):
                 normalize_baseline_config(raw)
+
+    def test_configuration_accepts_all_eight_algorithms_with_spatial_encoders(self):
+        for algorithm in ("mlp_bc", "td3_bc", "iql", "rebrac", "crl", "hiql", "qrl", "gcbc"):
+            for architecture in ("cnn_map", "transformer_map"):
+                with self.subTest(algorithm=algorithm, architecture=architecture):
+                    cfg = spatial_config(algorithm, architecture)
+                    self.assertEqual(cfg["network"]["architecture"], architecture)
 
     def test_channels_scaler_and_gradient_paths(self):
         config = spatial_config()

@@ -40,6 +40,11 @@ def spatial_run_config(directory, algorithm, architecture):
     config["algorithm_config"]["batch_size"] = 2
     if algorithm == "crl":
         config["algorithm_config"]["latent_dim"] = 8
+    elif algorithm == "qrl":
+        config["algorithm_config"]["latent_dim"] = 8
+        config["algorithm_config"]["iqe_dim_per_component"] = 2
+    elif algorithm == "hiql":
+        config["algorithm_config"]["rep_dim"] = 4
     return config
 
 

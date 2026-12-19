@@ -207,18 +207,17 @@ range rules, and data-generation commands.
 
 ### CNN / Transformer 地图编码器
 
-BC、TD3+BC、IQL、ReBRAC 和 CRL 支持 `network.architecture: cnn_map | transformer_map`。
+全部八种 baseline（PyTorch 侧 `mlp_bc`、`td3_bc`、`iql`、`rebrac` 与 JAX GCRL 侧 `crl`、`hiql`、`qrl`、`gcbc`）均支持 `network.architecture: cnn_map | transformer_map`。
 BC 的算法标识仍为 `mlp_bc`，区分模型时应同时记录 `network.architecture`。
-其他 JAX 算法暂不支持空间编码器，配置校验会直接报错。
 
 ```bash
 # PyTorch：算法配置也可以换成 td3_bc.yaml、iql.yaml 或 rebrac.yaml。
 conda run --no-capture-output -n llm_offline_baselines python baseline_train.py \
   --config baselines/configs/base.pointmaze.yaml baselines/configs/mlp_bc.yaml baselines/configs/encoder.cnn.yaml
 
-# JAX CRL：CNN 和 Transformer 都可使用。
+# JAX GCRL：crl.yaml、hiql.yaml、qrl.yaml、gcbc.yaml 均可搭配 encoder.cnn.yaml 或 encoder.transformer.yaml。
 micromamba run -n llm_offline_gcrl python baseline_train.py \
-  --config baselines/configs/base.antmaze.yaml baselines/configs/crl.yaml baselines/configs/encoder.transformer.yaml
+  --config baselines/configs/base.antmaze.yaml baselines/configs/crl.yaml baselines/configs/encoder.cnn.yaml
 ```
 
 两个 encoder 配置都是末尾加载的覆盖文件，仅开启动态地图，不主动开启静态地图或 sensing。
@@ -257,12 +256,15 @@ network:
 Transformer 内部的 LayerNorm 始终开启，不受该开关影响。
 空间编码器不支持 BatchNorm 或配置 dropout，PyTorch 保留 actor/critic/value 的 LayerNorm 独立覆盖设置。
 PyTorch 的空间编码器使用 `network.spatial` 指定 MLP 维度，不使用 `network.hidden_units`。
-CRL 的 `network.hidden_units` 仍用于空间融合之后的 actor 和双线性 critic MLP。
+JAX GCRL 的 `network.hidden_units` 仍用于空间融合之后的 actor、value / critic 和 HIQL `goal_rep` MLP。
 
 TD3+BC、IQL 和 ReBRAC 的 critic 在观测融合后拼接 action，再经过非线性层，保留状态与动作的交互能力。
 IQL 的 value 网络也使用空间编码器，各网络默认不共享编码器参数。
-CRL 的 actor 分别编码 state 和 goal，critic 的 state-action 与 goal 分支分别编码地图，两个 critic 成员也拥有独立空间编码器。
-CRL 保持原有对比损失、goal relabeling 和 `full_observation_v1` 语义，不重绘 relabeled goal 的动态地图。
+JAX GCRL 严格对齐 OGBench 1.2.1 视觉架构并保持 `full_observation_v1` 语义（不重绘 relabeled goal 的动态地图），各模块接入方式如下：
+- **成对 `(s, g)` 模块**（GCBC / CRL / QRL 的 actor，以及 HIQL 的 `goal_rep` 与 `high_actor`）：使用 `SpatialConcatEncoder`，将 `s` 与 `g` 的地图通道沿 channel 维拼接后输入单个空间编码器，再与拼接后的数值向量分支融合。
+- **CRL critic**：沿用 `SpatialBilinearValue`，twin critic 的 `phi(s, a)` 与 `psi(g)` 各自拥有独立的单状态空间编码器。
+- **QRL value（IQE / MRN）**：使用单个权重共享（Siamese）`SpatialEncoder` 对 `s` 与 `g` 编码后送入 `phi`，保持拟度量 $d(\phi(s), \phi(s)) = 0$ 与 latent dynamics 空间一致；`is_phi=True` 路径跳过空间编码器。
+- **HIQL `value` / `target_value` / `low_actor`**：各自拥有独立的单状态 `SpatialEncoder` 编码 `s`（`target_value` 随 `tau` 做 EMA 更新），并与共享的 `goal_rep(s, g)` 拼接。
 
 PointMaze、AntMaze 和 seed-map 使用解析后的固定 padded `map_shape`，离线数据和在线 rollout 必须保持同一布局。
 CNN 的展平投影依赖该形状，不能把已保存模型直接用于更大的输入槽位。

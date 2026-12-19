@@ -256,6 +256,7 @@ class GoalConditionedMRNValue(nn.Module):
     latent_dim: int
     activation: str = "gelu"
     layer_norm: bool = True
+    encoder: nn.Module | None = None
 
     def setup(self):
         self.phi = MLP(
@@ -270,6 +271,9 @@ class GoalConditionedMRNValue(nn.Module):
             phi_state = observations
             phi_goal = goals
         else:
+            if self.encoder is not None:
+                observations = self.encoder(observations)
+                goals = self.encoder(goals)
             phi_state = self.phi(observations)
             phi_goal = self.phi(goals)
         symmetric_state = phi_state[..., : self.latent_dim // 2]
@@ -294,6 +298,7 @@ class GoalConditionedIQEValue(nn.Module):
     dim_per_component: int
     activation: str = "gelu"
     layer_norm: bool = True
+    encoder: nn.Module | None = None
 
     def setup(self):
         self.phi = MLP(
@@ -310,6 +315,9 @@ class GoalConditionedIQEValue(nn.Module):
             phi_state = observations
             phi_goal = goals
         else:
+            if self.encoder is not None:
+                observations = self.encoder(observations)
+                goals = self.encoder(goals)
             phi_state = self.phi(observations)
             phi_goal = self.phi(goals)
         x = jnp.reshape(

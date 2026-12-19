@@ -145,13 +145,13 @@ class CRLAgent(flax.struct.PyTreeNode):
         rng, init_rng = jax.random.split(rng)
         spatial = config.get("spatial_layout")
         if spatial:
-            from baselines.gcrl.spatial import SpatialBilinearValue, SpatialPairEncoder
+            from baselines.gcrl.spatial import SpatialBilinearValue, SpatialConcatEncoder
             critic = SpatialBilinearValue(
                 layout=spatial, architecture=config["architecture"], settings=config["spatial"],
                 hidden_dims=tuple(config["hidden_dims"]), latent_dim=config["latent_dim"],
                 activation=config["activation"], layer_norm=config["layer_norm"],
             )
-            actor_encoder = SpatialPairEncoder(
+            actor_encoder = SpatialConcatEncoder(
                 spatial, config["architecture"], config["spatial"],
                 config["activation"], config["layer_norm"],
             )
@@ -404,6 +404,21 @@ class QRLAgent(flax.struct.PyTreeNode):
     ) -> "QRLAgent":
         rng = jax.random.PRNGKey(seed)
         rng, init_rng = jax.random.split(rng)
+        spatial = config.get("spatial_layout")
+        if spatial:
+            from baselines.gcrl.spatial import SpatialConcatEncoder, SpatialEncoder
+            spatial_kwargs = dict(
+                layout=spatial,
+                architecture=config["architecture"],
+                settings=config["spatial"],
+                activation=config["activation"],
+                layer_norm=config["layer_norm"],
+            )
+            value_encoder = SpatialEncoder(**spatial_kwargs)
+            actor_encoder = SpatialConcatEncoder(**spatial_kwargs)
+        else:
+            value_encoder = None
+            actor_encoder = None
         value_class = {
             "iqe": GoalConditionedIQEValue,
             "mrn": GoalConditionedMRNValue,
@@ -413,6 +428,7 @@ class QRLAgent(flax.struct.PyTreeNode):
             "latent_dim": config["latent_dim"],
             "activation": config["activation"],
             "layer_norm": config["layer_norm"],
+            "encoder": value_encoder,
         }
         if config["quasimetric_type"] == "iqe":
             value_kwargs["dim_per_component"] = config[
@@ -424,6 +440,7 @@ class QRLAgent(flax.struct.PyTreeNode):
             action_dim=example_actions.shape[-1],
             activation=config["activation"],
             constant_std=config["const_std"],
+            goal_encoder=actor_encoder,
         )
         modules = {"value": value, "actor": actor, "lam": LogParam()}
         model_args = {
@@ -517,11 +534,24 @@ class GCBCAgent(flax.struct.PyTreeNode):
     ) -> "GCBCAgent":
         rng = jax.random.PRNGKey(seed)
         rng, init_rng = jax.random.split(rng)
+        spatial = config.get("spatial_layout")
+        if spatial:
+            from baselines.gcrl.spatial import SpatialConcatEncoder
+            actor_encoder = SpatialConcatEncoder(
+                layout=spatial,
+                architecture=config["architecture"],
+                settings=config["spatial"],
+                activation=config["activation"],
+                layer_norm=config["layer_norm"],
+            )
+        else:
+            actor_encoder = None
         actor = GoalConditionedActor(
             hidden_dims=tuple(config["hidden_dims"]),
             action_dim=example_actions.shape[-1],
             activation=config["activation"],
             constant_std=config["const_std"],
+            goal_encoder=actor_encoder,
         )
         model_def = ModuleDict({"actor": actor})
         params = model_def.init(
@@ -717,23 +747,63 @@ class HIQLAgent(flax.struct.PyTreeNode):
     ) -> "HIQLAgent":
         rng = jax.random.PRNGKey(seed)
         rng, init_rng = jax.random.split(rng)
-        goal_representation = nn.Sequential(
-            [
-                MLP(
-                    (*tuple(config["hidden_dims"]), config["rep_dim"]),
-                    activation=config["activation"],
-                    activate_final=False,
-                    layer_norm=config["layer_norm"],
-                ),
-                LengthNormalize(),
-            ]
-        )
-        value_encoder = GoalConditionedEncoder(
-            state_encoder=Identity(), concat_encoder=goal_representation
-        )
-        low_actor_encoder = GoalConditionedEncoder(
-            state_encoder=Identity(), concat_encoder=goal_representation
-        )
+        spatial = config.get("spatial_layout")
+        if spatial:
+            from baselines.gcrl.spatial import SpatialConcatEncoder, SpatialEncoder
+            spatial_kwargs = dict(
+                layout=spatial,
+                architecture=config["architecture"],
+                settings=config["spatial"],
+                activation=config["activation"],
+                layer_norm=config["layer_norm"],
+            )
+            goal_representation = nn.Sequential(
+                [
+                    SpatialConcatEncoder(**spatial_kwargs),
+                    MLP(
+                        (*tuple(config["hidden_dims"]), config["rep_dim"]),
+                        activation=config["activation"],
+                        activate_final=False,
+                        layer_norm=config["layer_norm"],
+                    ),
+                    LengthNormalize(),
+                ]
+            )
+            value_encoder = GoalConditionedEncoder(
+                state_encoder=SpatialEncoder(**spatial_kwargs),
+                concat_encoder=goal_representation,
+            )
+            target_value_encoder = GoalConditionedEncoder(
+                state_encoder=SpatialEncoder(**spatial_kwargs),
+                concat_encoder=goal_representation,
+            )
+            low_actor_encoder = GoalConditionedEncoder(
+                state_encoder=SpatialEncoder(**spatial_kwargs),
+                concat_encoder=goal_representation,
+            )
+            high_actor_encoder = SpatialConcatEncoder(**spatial_kwargs)
+        else:
+            goal_representation = nn.Sequential(
+                [
+                    MLP(
+                        (*tuple(config["hidden_dims"]), config["rep_dim"]),
+                        activation=config["activation"],
+                        activate_final=False,
+                        layer_norm=config["layer_norm"],
+                    ),
+                    LengthNormalize(),
+                ]
+            )
+            value_encoder = GoalConditionedEncoder(
+                state_encoder=Identity(), concat_encoder=goal_representation
+            )
+            target_value_encoder = GoalConditionedEncoder(
+                state_encoder=Identity(), concat_encoder=goal_representation
+            )
+            low_actor_encoder = GoalConditionedEncoder(
+                state_encoder=Identity(), concat_encoder=goal_representation
+            )
+            high_actor_encoder = None
         value = GoalConditionedValue(
             hidden_dims=tuple(config["hidden_dims"]),
             activation=config["activation"],
@@ -746,7 +816,7 @@ class HIQLAgent(flax.struct.PyTreeNode):
             activation=config["activation"],
             layer_norm=config["layer_norm"],
             ensemble=True,
-            goal_encoder=value_encoder,
+            goal_encoder=target_value_encoder,
         )
         low_actor = GoalConditionedActor(
             hidden_dims=tuple(config["hidden_dims"]),
@@ -760,6 +830,7 @@ class HIQLAgent(flax.struct.PyTreeNode):
             action_dim=config["rep_dim"],
             activation=config["activation"],
             constant_std=config["const_std"],
+            goal_encoder=high_actor_encoder,
         )
         model_def = ModuleDict(
             {

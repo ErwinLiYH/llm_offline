@@ -1007,8 +1007,19 @@ def normalize_baseline_config(raw_config: dict) -> dict:
             "plain_mlp/residual_mlp are currently supported only by algorithm=mlp_bc"
         )
     if normalized_network["architecture"] in {"cnn_map", "transformer_map"}:
-        if algorithm not in {"mlp_bc", "td3_bc", "iql", "rebrac", "crl"}:
-            raise ValueError("Spatial encoders currently support BC/TD3+BC/IQL/ReBRAC/CRL only")
+        if algorithm not in {
+            "mlp_bc",
+            "td3_bc",
+            "iql",
+            "rebrac",
+            "crl",
+            "hiql",
+            "qrl",
+            "gcbc",
+        }:
+            raise ValueError(
+                "Spatial encoders currently support BC/TD3+BC/IQL/ReBRAC/CRL/HIQL/QRL/GCBC only"
+            )
         observation = _normalize_observation(raw.get("observation"))
         if not (observation["include_map"] or observation["include_dynamic_map"]):
             raise ValueError("Spatial encoders require include_map or include_dynamic_map")
