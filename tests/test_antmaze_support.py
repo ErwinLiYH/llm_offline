@@ -1699,6 +1699,27 @@ class AntMazeSupportTest(unittest.TestCase):
         self.assertEqual(cache["metadata"]["episode_segments"], [segment])
         self.assertEqual(cache["metadata"]["partition_plan_hash"], "plan-test")
 
+    def test_antmaze_step_data_callback_omits_duplicate_qpos_qvel_goal(self):
+        import local_antmaze_gen
+
+        obs = {
+            "observation": np.arange(27, dtype=np.float64),
+            "achieved_goal": np.array([1.0, 2.0], dtype=np.float64),
+            "desired_goal": np.array([3.0, 4.0], dtype=np.float64),
+        }
+        callback = local_antmaze_gen.AntMazeStepDataCallback()
+        step_data = callback(
+            env=None,
+            obs=obs,
+            info={"success": True, "extra": 1},
+            action=np.zeros(8, dtype=np.float32),
+            rew=1.0,
+            terminated=False,
+            truncated=False,
+        )
+        info_key = "info" if "info" in step_data else "infos"
+        self.assertEqual(step_data[info_key], {"success": True})
+
 
 if __name__ == "__main__":
     unittest.main()

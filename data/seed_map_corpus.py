@@ -42,6 +42,7 @@ from crossmaze.seed_map import (
     seed_map_hash,
     stable_seed_map_int,
 )
+from utils.hdf5_compression import HDF5_LIBVER, copy_group_compressed
 
 
 SEED_MAP_CORPUS_SCHEMA_VERSION = 1
@@ -194,7 +195,7 @@ def create_seed_map_corpus(
         )
 
     data_path.parent.mkdir(parents=True, exist_ok=True)
-    with h5py.File(data_path, "w") as target:
+    with h5py.File(data_path, "w", libver=HDF5_LIBVER) as target:
         target.attrs["seed_map_corpus_schema_version"] = SEED_MAP_CORPUS_SCHEMA_VERSION
         target.attrs["total_episodes"] = 0
         target.attrs["total_steps"] = 0
@@ -414,7 +415,7 @@ def append_minari_shard_to_seed_map_corpus(
     current_total = len(existing_records)
     map_digest = seed_map_hash(maze_map)
     new_records = []
-    with h5py.File(source_path, "r") as source, h5py.File(data_path, "a") as target:
+    with h5py.File(source_path, "r") as source, h5py.File(data_path, "a", libver=HDF5_LIBVER) as target:
         source_names = _episode_names(source)
         source_end = source_episode_start_index + trajectory_count
         if len(source_names) < source_end:
@@ -431,8 +432,8 @@ def append_minari_shard_to_seed_map_corpus(
                 raise ValueError(
                     f"Target seed-map HDF5 group already exists: {target_name}"
                 )
-            source.copy(source[source_name], target, name=target_name)
-            target_group = target[target_name]
+            target_group = target.create_group(target_name)
+            copy_group_compressed(source[source_name], target_group)
             trajectory_index = trajectory_start_index + offset
             target_group.attrs["seed_map.map_seed"] = map_seed
             target_group.attrs["seed_map.trajectory_index"] = trajectory_index

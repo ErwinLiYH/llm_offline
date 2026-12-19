@@ -24,6 +24,7 @@ from crossmaze import get_env_facts
 from crossmaze.seed_map import generate_seed_map
 from data import wrong_turn
 from data.episode_outcomes import _fall_transition_mask, _success_transition_mask
+from utils.hdf5_compression import HDF5_LIBVER, create_compressed_dataset
 
 KINDS = ("path_failure", "fall_failure")
 DIMENSIONS = {"pointmaze": (4, 2), "antmaze": (27, 8)}
@@ -294,12 +295,12 @@ class FailureWriter:
             if (key, identity) not in self.ids:
                 # A map can reach its quota before a previous map resumes.
                 group_name = f"episode_{self.map_offsets[key] + self.saved[key]}"
-                with h5py.File(self.root / DATA_FILE, "a") as handle:
+                with h5py.File(self.root / DATA_FILE, "a", libver=HDF5_LIBVER) as handle:
                     if group_name in handle:  # uncommitted write
                         del handle[group_name]
                     group = handle.create_group(group_name)
                     for name, array in _arrays(episode):
-                        group.create_dataset(name, data=array)
+                        create_compressed_dataset(group, name, array)
                 attempt["record"] = {
                     "map_key": key, "map_hash": self.contract["maps"][key]["map_hash"],
                     "episode_group": group_name, "trajectory_id": identity,

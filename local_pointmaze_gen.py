@@ -53,6 +53,7 @@ from utils.datagen_paths import (
     resolve_temporary_dataset_root,
     temporary_dataset_merge_path,
 )
+from utils.hdf5_compression import repack_hdf5_lossless
 from utils.seed_map_config import (
     add_seed_map_generation_args,
     resolve_seed_map_generation_path,
@@ -87,7 +88,7 @@ WaypointController = _OFFICIAL_CONTROLLER.WaypointController
 
 
 class PointMazeStepDataCallback(StepDataCallback):
-    """Record PointMaze state and optionally split episodes at first success."""
+    """Record PointMaze success info and optionally split episodes at first success."""
 
     truncate_on_success = True
 
@@ -104,11 +105,10 @@ class PointMazeStepDataCallback(StepDataCallback):
         step_data = super().__call__(env, obs, info, action, rew, terminated, truncated)
         info_key = "info" if "info" in step_data else "infos"
         truncated_key = "truncated" if "truncated" in step_data else "truncations"
-        if self.truncate_on_success and step_data[info_key].get("success", False):
+        success = bool(step_data[info_key].get("success", False))
+        step_data[info_key] = {"success": success}
+        if self.truncate_on_success and success:
             step_data[truncated_key] = True
-        step_data[info_key]["qpos"] = obs["observation"][:2]
-        step_data[info_key]["qvel"] = obs["observation"][2:]
-        step_data[info_key]["goal"] = obs["desired_goal"]
         return step_data
 
 
@@ -703,7 +703,13 @@ def _merge_shards_into_temporary_dataset(
 def _publish_merged_dataset(merged_root: Path, final_root: Path) -> None:
     if (final_root / "data").exists():
         _merge_minari_dataset(merged_root, final_root)
+        final_h5 = final_root / "data" / "main_data.hdf5"
+        if final_h5.is_file():
+            repack_hdf5_lossless(final_h5)
         return
+    merged_h5 = merged_root / "data" / "main_data.hdf5"
+    if merged_h5.is_file():
+        repack_hdf5_lossless(merged_h5)
     publish_new_dataset(merged_root, final_root)
 
 

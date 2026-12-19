@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+import numpy as np
+
 import local_pointmaze_gen
 
 
@@ -291,6 +293,40 @@ class PointMazeDataGenerationTest(unittest.TestCase):
         )
         self.assertIn("#SBATCH --array=0-11%4", fixed_slurm)
         self.assertIn("local-layoutV2-12", fixed_slurm)
+
+    def test_step_data_callback_omits_duplicate_qpos_qvel_goal(self):
+        obs = {
+            "observation": np.array([1.0, 2.0, 0.1, -0.2], dtype=np.float64),
+            "achieved_goal": np.array([1.0, 2.0], dtype=np.float64),
+            "desired_goal": np.array([3.0, 4.0], dtype=np.float64),
+        }
+        callback = local_pointmaze_gen.PointMazeStepDataCallback()
+        step_data = callback(
+            env=None,
+            obs=obs,
+            info={"success": True, "extra": 1},
+            action=np.array([0.5, -0.5], dtype=np.float32),
+            rew=1.0,
+            terminated=False,
+            truncated=False,
+        )
+        info_key = "info" if "info" in step_data else "infos"
+        truncated_key = "truncated" if "truncated" in step_data else "truncations"
+        self.assertEqual(step_data[info_key], {"success": True})
+        self.assertTrue(step_data[truncated_key])
+
+        hold_callback = local_pointmaze_gen.PointMazeHoldStepDataCallback()
+        hold_step_data = hold_callback(
+            env=None,
+            obs=obs,
+            info={"success": True},
+            action=np.array([0.0, 0.0], dtype=np.float32),
+            rew=1.0,
+            terminated=False,
+            truncated=False,
+        )
+        self.assertEqual(hold_step_data[info_key], {"success": True})
+        self.assertFalse(hold_step_data[truncated_key])
 
 
 if __name__ == "__main__":
