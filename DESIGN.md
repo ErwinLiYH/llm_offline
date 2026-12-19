@@ -22,6 +22,7 @@
   - [baselines/experiments/README.md](baselines/experiments/README.md) — Baseline 实验组织、共享 observation 配置与运行约定
   - [baselines/gcrl/UPSTREAM.md](baselines/gcrl/UPSTREAM.md) — OGBench 1.2.1 上游来源、改动与许可证说明
   - [docs/gcrl_goal_semantics_handoff.md](docs/gcrl_goal_semantics_handoff.md) — GCRL `full_observation_v1` 目标语义迁移记录
+  - [docs/colab_workflow.md](docs/colab_workflow.md) — 通过 `colab` CLI + Google Drive API v3 在 Google Colab 运行远程实验的标准流程
 
 ---
 

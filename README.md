@@ -180,7 +180,7 @@ encoder details.
 - [docs/maze_generation_topology.md](docs/maze_generation_topology.md) — Local/custom maze layout generation and legacy `static_difficulty`
 - [docs/topology_difficulty.md](docs/topology_difficulty.md) — Formal whole-map topology difficulty v3.3 (`crossmaze.compute_topology_difficulty`)
 
-### Action Encoding, Evaluation & Baselines
+### Action Encoding, Evaluation, Baselines & Workflows
 
 - [docs/openvla_action_tokenization.md](docs/openvla_action_tokenization.md) — OpenVLA action tokenization notes and comparison with this repo
 - [docs/path_map_difficulty.md](docs/path_map_difficulty.md) — Eval path/map difficulty v2, `hard-sample` start/goal selection, and result schema
@@ -190,3 +190,4 @@ encoder details.
 - [baselines/experiments/README.md](baselines/experiments/README.md) — Baseline experiment conventions and shared observation configs
 - [baselines/gcrl/UPSTREAM.md](baselines/gcrl/UPSTREAM.md) — OGBench 1.2.1 upstream provenance and license notes
 - [docs/gcrl_goal_semantics_handoff.md](docs/gcrl_goal_semantics_handoff.md) — GCRL `full_observation_v1` goal semantics migration record
+- [docs/colab_workflow.md](docs/colab_workflow.md) — Running experiments on Google Colab via `colab` CLI and Google Drive API v3

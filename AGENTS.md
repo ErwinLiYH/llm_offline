@@ -33,6 +33,7 @@ Read the detailed topic doc before modifying a subsystem:
 | [docs/official_maze_dataset_semantics.md](docs/official_maze_dataset_semantics.md) | Official D4RL PointMaze/AntMaze dataset semantics and local AntMaze generation |
 | [docs/official_pointmaze_generation.md](docs/official_pointmaze_generation.md) | Official PointMaze dataset generation reference |
 | [docs/gcrl_goal_semantics_handoff.md](docs/gcrl_goal_semantics_handoff.md) | GCRL `full_observation_v1` goal semantics migration record |
+| [docs/colab_workflow.md](docs/colab_workflow.md) | Running experiments on Google Colab via `colab` CLI and Google Drive API v3 (no `rclone` on Colab) |
 
 ## Environments & Key Commands
 
