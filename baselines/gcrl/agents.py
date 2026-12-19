@@ -145,33 +145,37 @@ class CRLAgent(flax.struct.PyTreeNode):
         rng, init_rng = jax.random.split(rng)
         spatial = config.get("spatial_layout")
         if spatial:
-            from baselines.gcrl.spatial import SpatialBilinearValue, SpatialConcatEncoder
-            critic = SpatialBilinearValue(
-                layout=spatial, architecture=config["architecture"], settings=config["spatial"],
-                hidden_dims=tuple(config["hidden_dims"]), latent_dim=config["latent_dim"],
-                activation=config["activation"], layer_norm=config["layer_norm"],
-            )
-            actor_encoder = SpatialConcatEncoder(
-                spatial, config["architecture"], config["spatial"],
-                config["activation"], config["layer_norm"],
-            )
-        else:
-            actor_encoder = None
-            critic = GoalConditionedBilinearValue(
-                hidden_dims=tuple(config["hidden_dims"]),
-                latent_dim=config["latent_dim"],
+            from baselines.gcrl.spatial import SpatialConcatEncoder, SpatialEncoder
+            spatial_kwargs = dict(
+                layout=spatial,
+                architecture=config["architecture"],
+                settings=config["spatial"],
                 activation=config["activation"],
                 layer_norm=config["layer_norm"],
-                ensemble=True,
             )
+            critic_state_encoder = SpatialEncoder(**spatial_kwargs)
+            critic_goal_encoder = SpatialEncoder(**spatial_kwargs)
+            actor_encoder = SpatialConcatEncoder(**spatial_kwargs)
+        else:
+            critic_state_encoder = None
+            critic_goal_encoder = None
+            actor_encoder = None
+        critic = GoalConditionedBilinearValue(
+            hidden_dims=tuple(config["hidden_dims"]),
+            latent_dim=config["latent_dim"],
+            activation=config["activation"],
+            layer_norm=config["layer_norm"],
+            ensemble=True,
+            state_encoder=critic_state_encoder,
+            goal_encoder=critic_goal_encoder,
+        )
         actor = GoalConditionedActor(
             hidden_dims=tuple(config["hidden_dims"]),
             action_dim=example_actions.shape[-1],
             activation=config["activation"],
             constant_std=config["const_std"],
+            goal_encoder=actor_encoder,
         )
-        if actor_encoder is not None:
-            actor = actor.clone(goal_encoder=actor_encoder)
         model_def = ModuleDict({"critic": critic, "actor": actor})
         model_args = {
             "critic": (

@@ -7,7 +7,7 @@ import flax.linen as nn
 import jax.numpy as jnp
 
 from baselines.data.spatial import position_encoding
-from baselines.gcrl.networks import MLP, _activation, ensemblize
+from baselines.gcrl.networks import MLP, _activation
 
 
 def map_channels(values, layout):
@@ -150,60 +150,3 @@ class SpatialConcatEncoder(nn.Module):
             self.activation,
             self.layer_norm,
         )(grid, valid, vector)
-
-
-class SpatialEmbedding(nn.Module):
-    layout: Any
-    architecture: str
-    settings: Any
-    hidden_dims: Any
-    latent_dim: int
-    activation: str
-    layer_norm: bool
-
-    @nn.compact
-    def __call__(self, observations, actions=None):
-        features = SpatialEncoder(
-            self.layout,
-            self.architecture,
-            self.settings,
-            self.activation,
-            self.layer_norm,
-        )(observations)
-        if actions is not None:
-            features = jnp.concatenate([features, actions], axis=-1)
-        return MLP(
-            (*self.hidden_dims, self.latent_dim),
-            activation=self.activation,
-            layer_norm=self.layer_norm,
-        )(features)
-
-
-class SpatialBilinearValue(nn.Module):
-    layout: Any
-    architecture: str
-    settings: Any
-    hidden_dims: Any
-    latent_dim: int
-    activation: str
-    layer_norm: bool
-
-    def setup(self):
-        # Each twin critic owns independent state/action and goal map encoders.
-        embedding = ensemblize(SpatialEmbedding, 2)
-        kwargs = dict(
-            layout=self.layout,
-            architecture=self.architecture,
-            settings=self.settings,
-            hidden_dims=self.hidden_dims,
-            latent_dim=self.latent_dim,
-            activation=self.activation,
-            layer_norm=self.layer_norm,
-        )
-        self.phi = embedding(**kwargs)
-        self.psi = embedding(**kwargs)
-
-    def __call__(self, observations, goals, actions=None, *, info=False):
-        phi, psi = self.phi(observations, actions), self.psi(goals)
-        values = (phi * psi / jnp.sqrt(self.latent_dim)).sum(axis=-1)
-        return (values, phi, psi) if info else values

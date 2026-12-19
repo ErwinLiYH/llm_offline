@@ -94,6 +94,10 @@ class GCRLSpatialTest(unittest.TestCase):
                         new_params = updated.network.params
 
                         if algorithm == "crl":
+                            self.assertIn("state_encoder", old_params["modules_critic"])
+                            self.assertIn("goal_encoder", old_params["modules_critic"])
+                            self.assertTrue(_tree_changed(old_params["modules_critic"]["state_encoder"], new_params["modules_critic"]["state_encoder"]))
+                            self.assertTrue(_tree_changed(old_params["modules_critic"]["goal_encoder"], new_params["modules_critic"]["goal_encoder"]))
                             self.assertTrue(_tree_changed(old_params["modules_critic"]["phi"], new_params["modules_critic"]["phi"]))
                             self.assertTrue(_tree_changed(old_params["modules_critic"]["psi"], new_params["modules_critic"]["psi"]))
                             self.assertTrue(_tree_changed(old_params["modules_actor"]["goal_encoder"], new_params["modules_actor"]["goal_encoder"]))

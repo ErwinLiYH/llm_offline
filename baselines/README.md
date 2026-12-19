@@ -262,7 +262,7 @@ TD3+BC、IQL 和 ReBRAC 的 critic 在观测融合后拼接 action，再经过�
 IQL 的 value 网络也使用空间编码器，各网络默认不共享编码器参数。
 JAX GCRL 严格对齐 OGBench 1.2.1 视觉架构并保持 `full_observation_v1` 语义（不重绘 relabeled goal 的动态地图），各模块接入方式如下：
 - **成对 `(s, g)` 模块**（GCBC / CRL / QRL 的 actor，以及 HIQL 的 `goal_rep` 与 `high_actor`）：使用 `SpatialConcatEncoder`，将 `s` 与 `g` 的地图通道沿 channel 维拼接后输入单个空间编码器，再与拼接后的数值向量分支融合。
-- **CRL critic**：沿用 `SpatialBilinearValue`，twin critic 的 `phi(s, a)` 与 `psi(g)` 各自拥有独立的单状态空间编码器。
+- **CRL critic**：在 `GoalConditionedBilinearValue` 中使用 1 个 `state_encoder` 编码 `s`、1 个 `goal_encoder` 编码 `g`，再分别送入双头 `phi(s, a)` / `psi(g)` MLP（与 OGBench `GCBilinearValue` 拓扑一致）。
 - **QRL value（IQE / MRN）**：使用单个权重共享（Siamese）`SpatialEncoder` 对 `s` 与 `g` 编码后送入 `phi`，保持拟度量 $d(\phi(s), \phi(s)) = 0$ 与 latent dynamics 空间一致；`is_phi=True` 路径跳过空间编码器。
 - **HIQL `value` / `target_value` / `low_actor`**：各自拥有独立的单状态 `SpatialEncoder` 编码 `s`（`target_value` 随 `tau` 做 EMA 更新），并与共享的 `goal_rep(s, g)` 拼接。
 

@@ -224,6 +224,8 @@ class GoalConditionedBilinearValue(nn.Module):
     activation: str = "gelu"
     layer_norm: bool = True
     ensemble: bool = True
+    state_encoder: nn.Module | None = None
+    goal_encoder: nn.Module | None = None
 
     def setup(self):
         mlp_module = ensemblize(MLP, 2) if self.ensemble else MLP
@@ -236,6 +238,10 @@ class GoalConditionedBilinearValue(nn.Module):
         self.psi = mlp_module((*self.hidden_dims, self.latent_dim), **kwargs)
 
     def __call__(self, observations, goals, actions=None, *, info: bool = False):
+        if self.state_encoder is not None:
+            observations = self.state_encoder(observations)
+        if self.goal_encoder is not None:
+            goals = self.goal_encoder(goals)
         phi_inputs = (
             observations
             if actions is None
