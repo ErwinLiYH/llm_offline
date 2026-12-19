@@ -153,6 +153,40 @@ For official-style PointMaze normalized scoring, use the separate entry point:
 micromamba run -n llm_offline python score.py --config score.yaml
 ```
 
-More detailed design notes are available in [DESIGN.md](DESIGN.md), while
-procedural-map data generation is documented in [docs/seed_map.md](docs/seed_map.md).
-To collect and mix additional path failures or natural AntMaze falls, see [failure data collection and training](docs/failure_data.md).
+## Conventional Baselines
+
+Dependency-isolated offline RL (`mlp_bc`, `td3_bc`, `iql`, `rebrac` via d3rlpy)
+and GCRL (`crl`, `hiql`, `qrl`, `gcbc` via JAX/Flax) baselines live under
+`baselines/` and share CrossMaze datasets, numeric observation options, and
+rollout evaluation. See [baselines/README.md](baselines/README.md) for
+environment setup and training commands, and
+[baselines/encoder_structure.md](baselines/encoder_structure.md) for map
+encoder details.
+
+## Documentation
+
+### Core References
+
+- [DESIGN.md](DESIGN.md) — Full Chinese system design reference (architecture, configs, action modes, training/eval/score workflows)
+- [AGENTS.md](AGENTS.md) — Compact operational guide and invariants for AI agents (`CLAUDE.md` symlinks here)
+- [CHANGELOG.md](CHANGELOG.md) — Historical repository change log
+
+### Data & Environments
+
+- [docs/seed_map.md](docs/seed_map.md) — Procedural seed-map generation, aggregate corpora, and train/eval selection
+- [docs/failure_data.md](docs/failure_data.md) — Collecting and mixing path-failure and natural AntMaze fall trajectories
+- [docs/official_maze_dataset_semantics.md](docs/official_maze_dataset_semantics.md) — Official D4RL PointMaze/AntMaze dataset semantics and local AntMaze generation
+- [docs/official_pointmaze_generation.md](docs/official_pointmaze_generation.md) — Official PointMaze dataset generation reference
+- [docs/maze_generation_topology.md](docs/maze_generation_topology.md) — Local/custom maze layout generation and legacy `static_difficulty`
+- [docs/topology_difficulty.md](docs/topology_difficulty.md) — Formal whole-map topology difficulty v3.3 (`crossmaze.compute_topology_difficulty`)
+
+### Action Encoding, Evaluation & Baselines
+
+- [docs/openvla_action_tokenization.md](docs/openvla_action_tokenization.md) — OpenVLA action tokenization notes and comparison with this repo
+- [docs/path_map_difficulty.md](docs/path_map_difficulty.md) — Eval path/map difficulty v2, `hard-sample` start/goal selection, and result schema
+- [docs/rollout_process_isolation.md](docs/rollout_process_isolation.md) — Process-isolated eval/score rollout workers, retries, and logging
+- [baselines/README.md](baselines/README.md) — Conventional offline RL / GCRL baselines and native OGBench comparison
+- [baselines/encoder_structure.md](baselines/encoder_structure.md) — Baseline CNN / Transformer map encoders and feature fusion
+- [baselines/experiments/README.md](baselines/experiments/README.md) — Baseline experiment conventions and shared observation configs
+- [baselines/gcrl/UPSTREAM.md](baselines/gcrl/UPSTREAM.md) — OGBench 1.2.1 upstream provenance and license notes
+- [docs/gcrl_goal_semantics_handoff.md](docs/gcrl_goal_semantics_handoff.md) — GCRL `full_observation_v1` goal semantics migration record

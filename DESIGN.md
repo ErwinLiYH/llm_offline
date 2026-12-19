@@ -1,7 +1,27 @@
-## 任务描述：LLM Offline RL 初步实验代码
+# LLM Offline RL & CrossMaze 系统设计
 
 ### 项目目标
-用预训练 LLM 在 D4RL 离线数据上做 behavior cloning（BC），以纯文本格式输入 obs、输出 action，验证 LLM 处理低维连续控制任务的能力，以及多任务联合训练带来的泛化能力。
+用预训练 LLM 在 D4RL PointMaze 与 AntMaze 离线数据上做 behavior cloning（BC），支持文本、离散 action bin（`bin` / `gaussian_bin` / `mtp_bin` / `simple_mtp_bin`）与连续动作头（`parallel_l1` / `parallel_gaussian` / `parallel_t`），并配合独立环境包 `crossmaze` 与传统离线 RL / GCRL baselines 验证多任务与跨地图泛化能力。
+
+### 文档导航
+
+- **一级文档**：快速上手见 [README.md](README.md)，AI 协作规范与核心约束见 [AGENTS.md](AGENTS.md)（`CLAUDE.md` 软链指向该文件），历史变更记录见 [CHANGELOG.md](CHANGELOG.md)。
+- **数据与环境专题**：
+  - [docs/seed_map.md](docs/seed_map.md) — 程序化地图生成、聚合 corpus 格式与 `seed_map_train` / `seed_map_eval`
+  - [docs/failure_data.md](docs/failure_data.md) — 路径失败与 AntMaze 自然倒地失败轨迹的采集与混训
+  - [docs/official_maze_dataset_semantics.md](docs/official_maze_dataset_semantics.md) — 官方 D4RL PointMaze/AntMaze 数据语义与本地 AntMaze 生成口径
+  - [docs/official_pointmaze_generation.md](docs/official_pointmaze_generation.md) — 官方 PointMaze 数据集生成机制参考
+  - [docs/maze_generation_topology.md](docs/maze_generation_topology.md) — 本地/测试迷宫布局生成与旧版 `static_difficulty`
+  - [docs/topology_difficulty.md](docs/topology_difficulty.md) — 正式整图拓扑难度 v3.3（`crossmaze.compute_topology_difficulty`）
+- **动作编码、评估与 Baselines 专题**：
+  - [docs/openvla_action_tokenization.md](docs/openvla_action_tokenization.md) — OpenVLA 动作离散化笔记及与本仓库实现差异
+  - [docs/path_map_difficulty.md](docs/path_map_difficulty.md) — Eval 路径/地图难度 v2、`hard-sample` 起终点采样与结果字段
+  - [docs/rollout_process_isolation.md](docs/rollout_process_isolation.md) — Eval/Score 进程隔离 rollout worker、重试与日志机制
+  - [baselines/README.md](baselines/README.md) — 传统离线 RL（d3rlpy）与 GCRL（JAX/Flax）baselines 及 OGBench 原生对照
+  - [baselines/encoder_structure.md](baselines/encoder_structure.md) — Baseline CNN / Transformer 地图编码器与特征融合结构
+  - [baselines/experiments/README.md](baselines/experiments/README.md) — Baseline 实验组织、共享 observation 配置与运行约定
+  - [baselines/gcrl/UPSTREAM.md](baselines/gcrl/UPSTREAM.md) — OGBench 1.2.1 上游来源、改动与许可证说明
+  - [docs/gcrl_goal_semantics_handoff.md](docs/gcrl_goal_semantics_handoff.md) — GCRL `full_observation_v1` 目标语义迁移记录
 
 ---
 
@@ -223,7 +243,7 @@ Action:
 - 每个 timestep 的 `(obs, [goal,] action)` 元组展开为多条训练样本，每条对应 `prompt_templete_index` 中指定的一个共享模板
 - obs、goal 的序列化方式（精度、格式）由各环境族的 `formatting.py` 中的 `format_obs` 函数定义，结果填入模板占位符
 - 如启用历史 prompt，训练数据会在同一 episode 内按 `t-1`、`t-1-history_stride`、... 回溯采样过去 transition，最多取 `history_num` 条，再通过 `format_history(...)` 注入 prompt
-- action 的目标文本由动作编码模式决定：`text` 使用 `formatting.py` 中的 `format_action` 生成 `35,-72`；`bin` / `gaussian_bin` / `mtp_bin` / `simple_mtp_bin` 使用离散 action bin。默认 `new_token: false` 时，模型内部复用 tokenizer 词表末尾筛选出的稳定低频 token ID；jsonl、step log 和 history prompt 中的人类可读显示仍统一为 `<act_XX>`。MTP 模式的 AQT 不进入 tokenizer，而是由 `mtp_bin_decoder.pt` 保存可训练 embedding 和 sampler head
+- action 的目标文本由动作编码模式决定：`text` 使用 `formatting.py` 中的 `format_action` 生成 `35,-72`；`bin` / `gaussian_bin` / `mtp_bin` / `simple_mtp_bin` 使用离散 action bin（与 OpenVLA 离散化方案的对比见 [docs/openvla_action_tokenization.md](docs/openvla_action_tokenization.md)）。默认 `new_token: false` 时，模型内部复用 tokenizer 词表末尾筛选出的稳定低频 token ID；jsonl、step log 和 history prompt 中的人类可读显示仍统一为 `<act_XX>`。MTP 模式的 AQT 不进入 tokenizer，而是由 `mtp_bin_decoder.pt` 保存可训练 embedding 和 sampler head。通过 Unsloth 加载 Qwen3.5 等多模态壳模型时可能返回 `Qwen3VLProcessor` 而非纯 tokenizer，凡涉及词表变更、embedding resize 或低频 action token ID 选择/反查，统一先通过 `utils.action_bins.get_tokenizer_backend(...)` 解包底层 tokenizer
 - 训练 tokenization 不再直接编码 `prompt + action_text`；text/bin/gaussian_bin 将渲染后的 prompt 作为 `user` 消息、`action_text` 作为 `assistant` 消息，通过模型原生 `chat_template` 构造最终 sequence；`mtp_bin` 构造 generation prompt、action prefix token 和 full-prefix AQT metadata，`simple_mtp_bin` 构造 generation prompt、action prefix token 和一维一个 query 的 AQT metadata
 - `gaussian_bin` 会额外在 dataset 中记录 `action_bin_labels`，动作 token 位置使用高斯 soft-label CE；若设置 `action_soft_label_radius`，则每个动作位置只在中心 bin 及左右 n 个相邻 bin 上做 softmax，窗口外 action token 不产生梯度。chat-template 结束 token 等非动作 assistant token 仍使用普通 CE
 - train/val 划分在 **episode 级别**进行：先按 `episode_keep_num` 随机无放回抽样一个 episode pool（如果真实 episode 数更少则使用全部）；多 variant 训练可用 `episode_keep_per_varient` 字典按 selected variant 覆盖该值，未命中的 variant 回退 `episode_keep_num`，值为 `null` 表示使用该 variant 的全部 episodes；随后在该 pool 内按 `floor(pool_size * train_data_ratio)` 划分 train，剩余 episodes 作为 val，避免同一 episode 同时出现在 train 和 val 中
@@ -632,7 +652,7 @@ env_kwargs:
 
 普通独立评估不需要设置 `eval_output_mode`，默认值为 `standalone`，输出仍写入 `standalone_<eval_uuid>`。`eval_output_mode: training` 是训练进程隔离 rollout 使用的内部模式，必须同时提供完整 `training_eval_context`；该模式直接写入 checkpoint 对应 run 的 `ep<n>(step<m>)` 或 `step<n>` 目录，并把训练上下文字段补进每个 `result.json`。
 
-多 worker rollout 中，不等长 episode 可能乱序完成；最终 `result.json` 会按 episode index 聚合。worker stdout 不作为进度日志使用，避免多进程输出互相交错；调用端保留启动信息、结果路径以及每个 variant 完成后的成功率汇总。需要逐 step 调试时使用 `record_step_logs: true` 查看每个 episode artifact 目录中的 `steps.txt`。
+多 worker rollout 通过 `utils/rollout/` 做进程隔离（完整设计与排障见 [docs/rollout_process_isolation.md](docs/rollout_process_isolation.md)），不等长 episode 可能乱序完成；最终 `result.json` 会按 episode index 聚合。worker stdout 不作为进度日志使用，避免多进程输出互相交错；调用端保留启动信息、结果路径以及每个 variant 完成后的成功率汇总。需要逐 step 调试时使用 `record_step_logs: true` 查看每个 episode artifact 目录中的 `steps.txt`。
 
 `evaluate.py` 和 `score.py` 的视频编码默认通过 `video_save_workers: 1` 放到后台线程执行，rollout 在提交后继续。`video_save_workers` 是并发编码线程数；`video_save_max_pending` 统计正在编码与在线程池中排队的视频任务总数，并且不能小于 worker 数。仅线程全部忙碌并不会立即阻塞，只要 pending 数仍低于上限就可以继续排队；达到上限后，下一次提交会等待至少一个任务完成，以免 `record_all` 把全部 frame 长时间保留在内存中。PointMaze 普通 rollout 视频在 eval 和 score 中都使用完整地图顶视相机；AntMaze eval 每个被录制的 episode 会提交跟随视角和全局视角两个视频任务，两者都计入 pending 上限；`score.py` 仍只保存普通 `rollout.<gif|mp4>`。每个 variant 返回和写最终结果前仍会等待其全部视频完成并传播编码错误。设 `video_save_workers: 0` 可恢复同步保存。
 
@@ -660,7 +680,7 @@ micromamba run -n d4rl_datagen python local_pointmaze_gen.py \
   --seed 42
 ```
 
-启用 `--post-success-hold-steps > 0` 时，采集环境临时使用 `reset_target=False`，first success 后继续在固定目标上记录 N 个 transition；hold 阶段默认执行确定性 PD action `10 * (desired_goal - achieved_goal) - velocity`，再 clip 到动作范围。已有 local dataset 启用 hold 数据时应使用 `--overwrite` 覆盖重生成，避免把 goal-arrival-only episode 与 hold episode 混在同一个数据集中。
+启用 `--post-success-hold-steps > 0` 时，采集环境临时使用 `reset_target=False`，first success 后继续在固定目标上记录 N 个 transition；hold 阶段默认执行确定性 PD action `10 * (desired_goal - achieved_goal) - velocity`，再 clip 到动作范围。已有 local dataset 启用 hold 数据时应使用 `--overwrite` 覆盖重生成，避免把 goal-arrival-only episode 与 hold episode 混在同一个数据集中。官方 PointMaze 生成细节见 [docs/official_pointmaze_generation.md](docs/official_pointmaze_generation.md)；按类型采集与混入路径失败 / AntMaze 倒地失败轨迹见 [docs/failure_data.md](docs/failure_data.md)。
 
 ---
 
@@ -677,7 +697,7 @@ PointMaze 和 AntMaze 的 local 生成脚本都支持 `--use-seed-map`，用于�
 └── data/main_data.hdf5
 ```
 
-`manifest.json` 固化 family、reward type、seed range、每 seed 轨迹容量和 generator spec；`index.jsonl` 保存每条 trajectory 的 map/trajectory identity 与 HDF5 group；HDF5 保存实际 episode arrays。追加生成按 seed 检查已完成前缀，能清理中断后未写入 index 的 episode group，再从缺失 trajectory 继续。完成状态要求 manifest、index 和 HDF5 一致并记录 content hash。生成使用带 `minari[create]` 的 `d4rl_datagen` 环境；完整命令和字段见 `docs/seed_map.md`。
+`manifest.json` 固化 family、reward type、seed range、每 seed 轨迹容量和 generator spec；`index.jsonl` 保存每条 trajectory 的 map/trajectory identity 与 HDF5 group；HDF5 保存实际 episode arrays。追加生成按 seed 检查已完成前缀，能清理中断后未写入 index 的 episode group，再从缺失 trajectory 继续。完成状态要求 manifest、index 和 HDF5 一致并记录 content hash。运行时可通过 `crossmaze.make_seed_map(...)` 直接构造对应环境。生成使用带 `minari[create]` 的 `d4rl_datagen` 环境；完整命令和字段见 [docs/seed_map.md](docs/seed_map.md)。
 
 训练配置中的 `seed_map_train.enabled: true` 优先于 LLM 的 `train_mode` / `train_varients` 或 baseline 的 `train_mode` / `train_variants`。它从一个 aggregate `dataset_path` 内先用一个或多个 `seed_ranges` 限定候选地图，再按 `selection_seed` 无放回选择 `seed_count` 张地图，并从每图无放回选择 `trajectories_per_seed` 条轨迹。`split_unit: seed` 是默认值：先按 `train_data_ratio` 划分 map seeds，再展开轨迹，保证 train/val 不共享地图；`split_unit: trajectory` 则允许同一地图的不同轨迹进入两侧。legacy `episode_keep_num`、`episode_keep_per_varient` / `episode_keep_per_variant` 和 `balance_variant_episode_count` 不覆盖这一显式 n/m 选择。baseline 把每个 map seed 作为独立 synthetic variant，保持 GCRL relabeling 与 CRL in-batch negatives 不跨地图。
 
@@ -708,13 +728,13 @@ python inspect_antmaze_layouts.py --variants medium-play large-play local-layout
 
 本地 PointMaze/AntMaze hard-sample 生成器都支持 `--hard-sample-max-path-len`，默认分别为 40/25 个网格移动步数：在保留完整 reachable pair space 上原 difficulty 排序的前提下跳过过长 pair，再向较低排名补足 `--hard-sample-top-n`，设为 `0` 可关闭。本地 AntMaze offline 数据由 `local_antmaze_gen.py` 生成，也支持同一 `--reward-type sparse|dense` 接口。普通 diverse 生成可通过 `sbatch/dataGen.ant.slurm` 提交；hard-sample 生成可通过 `sbatch/dataGen.ant.hard.slurm` 提交，后者显式传入 `--hard-sample --hard-retry <N> --hard-sample-alpha <A>`，按 start/goal pair 难度加权采样并只保存成功 episode。hard-sample 启用前的初版 `local-layout-01..09` 数据备份在 `local_dataset_backups/antmaze_pre_hard_sample_initial_2026-07-01/`，该备份目录被 `.gitignore` 忽略。
 
-详细说明见 `docs/maze_generation_topology.md` 和 `docs/official_maze_dataset_semantics.md`。
+详细说明见 [docs/maze_generation_topology.md](docs/maze_generation_topology.md) 和 [docs/official_maze_dataset_semantics.md](docs/official_maze_dataset_semantics.md)。
 
 ---
 
 ### Official normalized score
 
-`evaluate.py` 和训练期 eval 保持快速 rollout / success-rate 风格评估，不承担 official normalized score。普通 eval 起终点由 `crossmaze.eval_position` 决定，并由 `eval_start_goal_mode` 选择：`fix-start-goal` 使用每个 variant 预登记的固定 pair（当前默认用于 AntMaze），`random-start-goal` 不传 `reset(options=...)`、沿用环境原生随机起终点采样（当前默认用于 PointMaze），`hard-sample` 从 reachable ordered free-cell pairs 中按 difficulty 取 hard pool，再按 eval config 的 `seed` 抽样 hard `start_goal_list` 并控制 episode 轮转顺序。路径 difficulty v2 综合固定尺度的绝对长度、canonical shortest path 上的次优岔路密度和相对 Manhattan distance 的绕路程度；地图 difficulty 是全部可达有序 pair 中最难 10% 的平均值，完整公式、hard-sample 关系和结果字段见 `docs/path_map_difficulty.md`。这套 eval path/map difficulty、`crossmaze.compute_topology_difficulty` 提供的正式整图拓扑难度 v3.3，以及地图生成沿用的 legacy topology `static_difficulty` 是三套独立指标；正式拓扑公式见 `docs/topology_difficulty.md`，旧 `utils/maze_metrics.py` 拓扑规则保持不变。hard pool 通过 `eval_hard_sample_top_percent` 或 `eval_hard_sample_top_n` 二选一配置，`eval_hard_sample_alpha` 控制 pool 内 rank-linear 加权；同一配置下 `variant + seed + episode_index` 跨 checkpoint 可复现。PointMaze official-style 分数通过独立入口 `score.py` 计算：
+`evaluate.py` 和训练期 eval 保持快速 rollout / success-rate 风格评估，不承担 official normalized score。普通 eval 起终点由 `crossmaze.eval_position` 决定，并由 `eval_start_goal_mode` 选择：`fix-start-goal` 使用每个 variant 预登记的固定 pair（当前默认用于 AntMaze），`random-start-goal` 不传 `reset(options=...)`、沿用环境原生随机起终点采样（当前默认用于 PointMaze），`hard-sample` 从 reachable ordered free-cell pairs 中按 difficulty 取 hard pool，再按 eval config 的 `seed` 抽样 hard `start_goal_list` 并控制 episode 轮转顺序。路径 difficulty v2 综合固定尺度的绝对长度、canonical shortest path 上的次优岔路密度和相对 Manhattan distance 的绕路程度；地图 difficulty 是全部可达有序 pair 中最难 10% 的平均值，完整公式、hard-sample 关系和结果字段见 [docs/path_map_difficulty.md](docs/path_map_difficulty.md)。这套 eval path/map difficulty、`crossmaze.compute_topology_difficulty` 提供的正式整图拓扑难度 v3.3，以及地图生成沿用的 legacy topology `static_difficulty` 是三套独立指标；正式拓扑公式见 [docs/topology_difficulty.md](docs/topology_difficulty.md)，旧 `utils/maze_metrics.py` 拓扑规则保持不变。hard pool 通过 `eval_hard_sample_top_percent` 或 `eval_hard_sample_top_n` 二选一配置，`eval_hard_sample_alpha` 控制 pool 内 rank-linear 加权；同一配置下 `variant + seed + episode_index` 跨 checkpoint 可复现。PointMaze official-style 分数通过独立入口 `score.py` 计算：
 
 ```bash
 python score.py --config score.yaml
@@ -897,6 +917,8 @@ micromamba run -n llm_offline python estimate_dataset.py \
 13. **新环境族扩展**：在 `prompts/` 新建目录、`data/` 下新建子文件夹（含 `variants.py`、`dataset.py`、`formatting.py`）、`registry.py` 注册一行，`train.py` 和 `evaluate.py` 无需改动
 
 ### Conventional baseline observation / GCRL goal 协议
+
+传统离线 RL（d3rlpy：MLP-BC / TD3+BC / IQL / ReBRAC）与 GCRL（JAX/Flax：CRL / HIQL / QRL / GCBC）以及独立入口 `baseline_ogbench_train.py`（OGBench 原生 `antmaze-medium-navigate-v0` 对照，作为 CrossMaze 环境构造约束的显式例外）的环境安装、训练命令与实验协议见 [baselines/README.md](baselines/README.md)；CNN/Transformer 地图编码结构见 [baselines/encoder_structure.md](baselines/encoder_structure.md)，实验目录约定见 [baselines/experiments/README.md](baselines/experiments/README.md)，OGBench 上游来源见 [baselines/gcrl/UPSTREAM.md](baselines/gcrl/UPSTREAM.md)，`full_observation_v1` 迁移背景与验证记录见 [docs/gcrl_goal_semantics_handoff.md](docs/gcrl_goal_semantics_handoff.md)。
 
 - 八种 baseline 共享四个独立 observation 开关：`include_map`、`include_dynamic_map`、`include_location_sensing`、`include_wall_sensing`，均默认关闭。静态图和动态图可单独或同时开启；两者都按 family 最大形状 row-major flatten，padding 为 `-1`。动态图保持 `0=open, 1=wall, 2=C, 3=G, 4=S`，其中 G/S 的 goal 是环境原始 `desired_goal`。
 - d3rlpy 保留 PointMaze 6D 与 AntMaze 31D base。GCRL 使用唯一协议 `full_observation_v1`：PointMaze 的 state/goal base 都是 4D `observation`，AntMaze 都是 v4 的 29D `[achieved_goal, observation]`；对任意 relabel index `j`，`goal(j)` 必须逐元素等于完整 `state(j)`。因此目标 state 的 dmap 直接复用原行，不按当前 observation-goal pair 重算。
