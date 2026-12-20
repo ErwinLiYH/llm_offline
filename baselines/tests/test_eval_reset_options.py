@@ -56,7 +56,7 @@ class ExplicitEvalResetOptionsTest(unittest.TestCase):
                 self.config(value)
 
     def test_explicit_cells_reach_real_env_and_episode_metadata(self):
-        config = self.config({"reset_cell": [3, 1], "goal_cell": [1, 1]})
+        config = self.config({"reset_cell": [1, 1], "goal_cell": [3, 1]})
         original_make = crossmaze.make
 
         def make_short_env(env_family, variant, *, mode, config):
@@ -79,12 +79,12 @@ class ExplicitEvalResetOptionsTest(unittest.TestCase):
         self.assertEqual([episode["seed"] for episode in episodes], [0, 1])
         for episode in episodes:
             self.assertEqual(episode["length"], 1)
-            self.assertEqual(episode["start_goal"]["start_cell"], [3, 1])
-            self.assertEqual(episode["start_goal"]["goal_cell"], [1, 1])
+            self.assertEqual(episode["start_goal"]["start_cell"], [1, 1])
+            self.assertEqual(episode["start_goal"]["goal_cell"], [3, 1])
             self.assertEqual(episode["start_goal"]["sampling_mode"], "fix-start-goal")
         self.assertEqual(
             crossmaze.eval_reset_options("antmaze", "umaze"),
-            {"reset_cell": [1, 1], "goal_cell": [3, 1]},
+            {"reset_cell": [3, 1], "goal_cell": [1, 1]},
         )
 
     def test_rejects_override_for_random_or_seed_maps(self):

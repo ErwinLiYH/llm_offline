@@ -470,10 +470,10 @@ def _build_antmaze_eval_positions() -> dict[str, dict[str, Any]]:
     from crossmaze.variants import ANTMAZE_ENV_FACTS
 
     fixed_cells = {
-        "umaze": ((1, 1), (3, 1)),
-        "umaze-diverse": ((1, 1), (3, 1)),
-        "medium-play": ((1, 1), (6, 6)),
-        "medium-diverse": ((1, 1), (6, 6)),
+        "umaze": ((3, 1), (1, 1)),
+        "umaze-diverse": ((3, 1), (1, 1)),
+        "medium-play": ((1, 1), (6, 5)),
+        "medium-diverse": ((1, 1), (6, 5)),
         "large-play": ((1, 1), (7, 9)),
         "large-diverse": ((1, 1), (7, 9)),
         "local-layout-01": ((1, 1), (7, 11)),

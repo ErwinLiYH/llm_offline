@@ -489,11 +489,11 @@ class MapUnificationTest(unittest.TestCase):
                     maze_map[row][col], 0, msg=f"{variant} {key} is not free"
                 )
         for variant in ("umaze", "umaze-diverse"):
-            self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_reset_cell"], [1, 1])
-            self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_goal_cell"], [3, 1])
+            self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_reset_cell"], [3, 1])
+            self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_goal_cell"], [1, 1])
         for variant in ("medium-play", "medium-diverse"):
             self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_reset_cell"], [1, 1])
-            self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_goal_cell"], [6, 6])
+            self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_goal_cell"], [6, 5])
         for variant in ("large-play", "large-diverse"):
             self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_reset_cell"], [1, 1])
             self.assertEqual(ANTMAZE_VARIANTS[variant]["eval_goal_cell"], [7, 9])
@@ -931,7 +931,7 @@ class MapUnificationTest(unittest.TestCase):
             "from crossmaze.eval_position import select_eval_position\n"
             "from crossmaze.score import build_pointmaze_score_env_spec\n"
             "assert eval_reset_options('antmaze', 'umaze') == "
-            "{'reset_cell': [1, 1], 'goal_cell': [3, 1]}\n"
+            "{'reset_cell': [3, 1], 'goal_cell': [1, 1]}\n"
             "assert eval_reset_options('pointmaze', 'umaze') is None\n"
             "assert select_eval_position('pointmaze', 'umaze', 0, 1) is None\n"
             "hard_config = {'eval_start_goal_mode': 'hard-sample', "
